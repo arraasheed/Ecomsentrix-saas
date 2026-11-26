@@ -136,14 +136,8 @@ const DICT: Record<string, { en: string; bn: string }> = {
     bn: 'এখনও কোনো প্যাকেজ বা ফিচার আনলক অনুরোধ পাঠানো হয়নি।',
   },
 
-  // Super Admin & Sidebar Sections
-  'sec.overview': { en: 'OVERVIEW', bn: 'ওভারভিউ' },
-  'sec.store': { en: 'STORE', bn: 'স্টোর' },
-  'sec.growth': { en: 'SHIELD & PIXEL', bn: 'শিল্ড ও পিক্সেল' },
-  'sec.design': { en: 'DESIGN', bn: 'ডিজাইন' },
-  'sec.finance': { en: 'FINANCE & ERP', bn: 'ফিন্যান্স ও ERP' },
-  'sec.admin': { en: 'ADMIN', bn: 'অ্যাডমিন' },
-  'sa.title': { en: 'Ecomsentrix', bn: 'ইকোসেন্ট্রিক্স' },
+  // Super Admin
+  'sa.title': { en: 'Ecomsentrix Super Admin', bn: 'ইকোসেন্ট্রিক্স সুপার অ্যাডমিন' },
   'sa.sync_catalog': { en: 'Sync Default Catalog', bn: 'ডিফল্ট ক্যাটালগ সিঙ্ক' },
   'sa.syncing': { en: 'Syncing...', bn: 'সিঙ্ক হচ্ছে...' },
   'sa.open_store_admin': { en: 'Open Store Admin', bn: 'স্টোর অ্যাডমিন খুলুন' },

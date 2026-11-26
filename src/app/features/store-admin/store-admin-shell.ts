@@ -9,7 +9,6 @@ import { AdminI18nService } from '../../core/services/admin-i18n.service';
 import { SaasStoreService } from '../../core/services/saas-store.service';
 import { ToastService } from '../../core/services/toast.service';
 import { PwaInstallButton } from '../../shared/pwa/pwa-install-button';
-import { BtnBubbles } from '../../shared/ui/btn-bubbles';
 import { TenantAdminService } from './services/tenant-admin.service';
 
 const CLIENT_VERSION_STORAGE_KEY = 'ecomsentrix_client_admin_version';
@@ -24,39 +23,33 @@ interface NavGroup {
   children?: { labelKey: string; route: string }[];
 }
 
-interface NavSection {
-  id: string;
-  labelKey: string;
-  groups: NavGroup[];
-}
-
 @Component({
   selector: 'app-store-admin-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatIconModule, PwaInstallButton, BtnBubbles],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatIconModule, PwaInstallButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="min-h-screen bg-slate-50 text-slate-950 flex flex-col lg:flex-row pb-20 lg:pb-0">
-      <!-- DESKTOP LEFT SIDEBAR (Lokzon Collapsible Sections + Rail 268px <-> 76px) -->
+    <div class="min-h-screen bg-background text-foreground flex flex-col lg:flex-row pb-20 lg:pb-0">
+      <!-- DESKTOP LEFT SIDEBAR (DropX Collapsible 256px <-> 72px rail) -->
       <aside
         [class]="
-          (sidebarCollapsed() ? 'lg:w-[76px]' : 'lg:w-[268px]') +
-          ' hidden lg:flex lg:shrink-0 lg:flex-col lg:justify-between border-r border-slate-200 bg-white sticky top-0 h-screen transition-[width] duration-200'
+          (sidebarCollapsed() ? 'lg:w-[72px]' : 'lg:w-[256px]') +
+          ' hidden lg:flex lg:shrink-0 lg:flex-col lg:justify-between border-r border-border bg-card sticky top-0 h-screen transition-[width] duration-200'
         "
       >
         <div class="flex flex-col min-h-0 flex-1">
-          <!-- Brand Header + Collapse Toggle -->
+          <!-- Brand Container + Collapse Toggle -->
           <div
             [class]="
               (sidebarCollapsed() ? 'justify-center px-2' : 'justify-between px-4') +
-              ' flex h-[68px] items-center gap-1.5 border-b border-slate-200 shrink-0'
+              ' flex h-[68px] items-center gap-2 border-b border-border shrink-0'
             "
           >
             @if (!sidebarCollapsed()) {
               <a routerLink="/admin/dashboard" class="flex items-center gap-2.5 min-w-0">
-                <span class="gradient-brand flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white shadow-xs">
-                  {{ (saas.activeTenant()?.name || 'E').slice(0, 1).toUpperCase() }}
+                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg gradient-primary text-white shadow-sm">
+                  <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">storefront</mat-icon>
                 </span>
-                <span class="text-sm font-bold tracking-tight text-slate-950 truncate">
+                <span class="text-sm font-bold tracking-tight text-foreground truncate">
                   {{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}
                 </span>
               </a>
@@ -66,7 +59,7 @@ interface NavSection {
                 <a
                   [routerLink]="['/store', t.slug]"
                   [title]="i18n.t('shell.view_store')"
-                  class="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#032679]"
+                  class="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
                 >
                   <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">open_in_new</mat-icon>
                 </a>
@@ -76,7 +69,7 @@ interface NavSection {
                 (click)="toggleSidebarCollapse()"
                 [title]="sidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
                 [attr.aria-label]="sidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
-                class="rounded-md border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+                class="rounded-lg border border-border bg-background p-1 text-muted-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
               >
                 <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">
                   {{ sidebarCollapsed() ? 'chevron_right' : 'chevron_left' }}
@@ -87,11 +80,11 @@ interface NavSection {
 
           <!-- Store Switcher (if merchant owns multiple stores) -->
           @if (!sidebarCollapsed() && saas.myTenants().length > 1) {
-            <div class="border-b border-slate-100 px-3 py-2">
+            <div class="border-b border-border px-3 py-2.5">
               <select
                 [value]="saas.activeTenant()?.id || ''"
                 (change)="switchTenant($any($event.target).value)"
-                class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none"
               >
                 @for (t of saas.myTenants(); track t.id) {
                   <option [value]="t.id">{{ t.name }} (/{{ t.slug }})</option>
@@ -100,194 +93,147 @@ interface NavSection {
             </div>
           }
 
-          <!-- Lokzon Collapsible Section Navigation -->
-          <nav [class]="(sidebarCollapsed() ? 'px-2 space-y-1.5' : 'px-3 space-y-3') + ' flex-1 overflow-y-auto py-3.5'">
-            @for (section of navSections; track section.id) {
-              <div>
-                @if (!sidebarCollapsed()) {
+          <!-- Accordion Navigation -->
+          <nav [class]="(sidebarCollapsed() ? 'px-2' : 'px-3') + ' flex-1 overflow-y-auto py-3.5 space-y-1'">
+            @for (group of navGroups; track group.id) {
+              @if (group.route) {
+                <a
+                  [routerLink]="group.route"
+                  routerLinkActive
+                  #rla="routerLinkActive"
+                  [title]="i18n.t(group.labelKey)"
+                  [class]="
+                    'flex items-center rounded-lg py-2 text-[13px] font-medium transition-colors duration-150 ' +
+                    (sidebarCollapsed() ? 'justify-center px-2 ' : 'justify-between gap-2.5 px-3 ') +
+                    (rla.isActive
+                      ? 'gradient-primary text-white shadow-sm'
+                      : group.highlighted
+                        ? 'border border-emerald-200 bg-emerald-50/80 text-emerald-950 font-semibold hover:bg-emerald-100/80'
+                        : 'text-gray-700 hover:bg-muted hover:text-foreground')
+                  "
+                >
+                  <span class="flex items-center gap-2.5 min-w-0">
+                    <mat-icon
+                      [class]="
+                        '!text-[18px] !w-[18px] !h-[18px] shrink-0 ' +
+                        (rla.isActive ? 'text-white' : group.highlighted ? 'text-emerald-700' : 'text-gray-500')
+                      "
+                    >
+                      {{ group.icon }}
+                    </mat-icon>
+                    @if (!sidebarCollapsed()) {
+                      <span class="whitespace-nowrap truncate">{{ i18n.t(group.labelKey) }}</span>
+                    }
+                  </span>
+                  @if (!sidebarCollapsed() && group.highlighted) {
+                    <span
+                      [class]="
+                        'rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ' +
+                        (rla.isActive ? 'bg-white/20 text-white' : 'bg-emerald-600 text-white')
+                      "
+                    >
+                      PRO
+                    </span>
+                  }
+                  @if (!sidebarCollapsed() && group.route === '/admin/notifications' && tenantAdmin.unreadNotificationCount() > 0) {
+                    <span
+                      [class]="
+                        'rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ' +
+                        (rla.isActive ? 'bg-white/20 text-white' : 'bg-primary/10 text-primary')
+                      "
+                    >
+                      {{ tenantAdmin.unreadNotificationCount() }}
+                    </span>
+                  }
+                </a>
+              } @else {
+                <div>
                   <button
                     type="button"
-                    (click)="toggleSection(section.id)"
-                    [attr.aria-expanded]="openSections().has(section.id)"
-                    class="flex w-full items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-700 transition-colors"
+                    (click)="handleGroupClick(group.id)"
+                    [title]="i18n.t(group.labelKey)"
+                    [class]="
+                      'flex w-full items-center rounded-lg py-2 text-[13px] font-medium transition-colors duration-150 ' +
+                      (sidebarCollapsed() ? 'justify-center px-2 ' : 'justify-between gap-2 px-3 ') +
+                      (openGroup() === group.id || isGroupRouteActive(group)
+                        ? 'bg-primary/10 text-primary font-semibold'
+                        : 'text-gray-700 hover:bg-muted hover:text-foreground')
+                    "
                   >
-                    <span>{{ i18n.t(section.labelKey) }}</span>
-                    <mat-icon class="!text-[15px] !w-4 !h-4 text-slate-400">
-                      {{ openSections().has(section.id) ? 'expand_more' : 'chevron_right' }}
-                    </mat-icon>
+                    <span class="flex items-center gap-2.5 min-w-0">
+                      <mat-icon
+                        [class]="
+                          '!text-[18px] !w-[18px] !h-[18px] shrink-0 ' +
+                          (openGroup() === group.id || isGroupRouteActive(group) ? 'text-primary' : 'text-gray-500')
+                        "
+                      >
+                        {{ group.icon }}
+                      </mat-icon>
+                      @if (!sidebarCollapsed()) {
+                        <span class="whitespace-nowrap truncate">{{ i18n.t(group.labelKey) }}</span>
+                      }
+                    </span>
+                    @if (!sidebarCollapsed()) {
+                      <mat-icon
+                        [class]="
+                          '!text-[16px] !w-4 !h-4 shrink-0 ' +
+                          (openGroup() === group.id || isGroupRouteActive(group) ? 'text-primary' : 'text-muted-foreground')
+                        "
+                      >
+                        {{ openGroup() === group.id ? 'expand_less' : 'expand_more' }}
+                      </mat-icon>
+                    }
                   </button>
-                }
-
-                @if (sidebarCollapsed() || openSections().has(section.id)) {
-                  <div [class]="sidebarCollapsed() ? 'space-y-1' : 'mt-1 ml-2 border-l border-slate-200/90 pl-2 space-y-1'">
-                    @for (group of section.groups; track group.id) {
-                      @if (group.route) {
-                        <a
-                          [routerLink]="group.route"
-                          routerLinkActive
-                          #rla="routerLinkActive"
-                          [title]="i18n.t(group.labelKey)"
-                          [class]="
-                            'flex items-center text-xs font-medium transition-all ' +
-                            (sidebarCollapsed() ? 'justify-center px-2 py-2 ' : 'w-full justify-between gap-2 px-2.5 py-2 ') +
-                            (rla.isActive
-                              ? 'custom-curved-btn gradient-brand min-h-[38px] text-white shadow-xs'
-                              : group.highlighted
-                                ? 'rounded-xl border border-orange-200/80 bg-orange-50/50 text-slate-900 font-semibold hover:border-[#f37700]/60 hover:bg-orange-50'
-                                : 'rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-950')
-                          "
-                        >
-                          @if (rla.isActive) {
-                            <app-btn-bubbles />
-                          }
-                          <span [class]="(rla.isActive ? 'btn-content ' : 'flex items-center ') + 'gap-2.5 min-w-0'">
-                            <mat-icon
-                              [class]="
-                                '!text-[18px] !w-[18px] !h-[18px] shrink-0 ' +
-                                (rla.isActive
-                                  ? 'text-white'
-                                  : group.highlighted
-                                    ? 'text-[#f37700]'
-                                    : 'text-slate-500')
-                              "
-                            >
-                              {{ group.icon }}
-                            </mat-icon>
-                            @if (!sidebarCollapsed()) {
-                              <span class="whitespace-nowrap truncate">{{ i18n.t(group.labelKey) }}</span>
-                            }
-                          </span>
-                          @if (!sidebarCollapsed() && group.highlighted) {
-                            <span
-                              [class]="
-                                'relative z-[2] rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider shrink-0 ' +
-                                (rla.isActive ? 'bg-white/20 text-white' : 'bg-[#032679] text-white')
-                              "
-                            >
-                              PRO
-                            </span>
-                          }
-                          @if (!sidebarCollapsed() && group.route === '/admin/notifications' && tenantAdmin.unreadNotificationCount() > 0) {
-                            <span
-                              class="relative z-[2] font-mono text-[11px] font-bold tabular-nums"
-                              [class]="rla.isActive ? 'text-white' : 'text-[#f37700]'"
-                            >
-                              {{ tenantAdmin.unreadNotificationCount() }}
-                            </span>
-                          }
-                        </a>
-                      } @else {
-                        <div>
-                          <button
-                            type="button"
-                            (click)="handleGroupClick(group.id)"
-                            [title]="i18n.t(group.labelKey)"
+                  @if (!sidebarCollapsed() && openGroup() === group.id && group.children) {
+                    <ul class="mt-1 ml-4 space-y-0.5 border-l border-border pl-3">
+                      @for (child of group.children; track child.route) {
+                        <li>
+                          <a
+                            [routerLink]="child.route"
+                            routerLinkActive
+                            #cRla="routerLinkActive"
+                            [routerLinkActiveOptions]="{ exact: true }"
                             [class]="
-                              'flex w-full items-center text-xs font-medium transition-all ' +
-                              (sidebarCollapsed() ? 'justify-center px-2 py-2 ' : 'justify-between gap-2 px-2.5 py-2 ') +
-                              (openGroup() === group.id || isGroupRouteActive(group)
-                                ? 'custom-curved-btn gradient-navy min-h-[38px] text-white shadow-xs'
-                                : 'rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-950')
+                              'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors ' +
+                              (cRla.isActive
+                                ? 'text-primary font-semibold bg-primary/10'
+                                : 'text-muted-foreground hover:bg-muted hover:text-foreground')
                             "
                           >
-                            @if (openGroup() === group.id || isGroupRouteActive(group)) {
-                              <app-btn-bubbles />
-                            }
-                            <span [class]="(openGroup() === group.id || isGroupRouteActive(group) ? 'btn-content ' : 'flex items-center ') + 'gap-2.5 min-w-0'">
-                              <mat-icon
-                                [class]="
-                                  '!text-[18px] !w-[18px] !h-[18px] shrink-0 ' +
-                                  (openGroup() === group.id || isGroupRouteActive(group) ? 'text-white' : 'text-slate-500')
-                                "
-                              >
-                                {{ group.icon }}
-                              </mat-icon>
-                              @if (!sidebarCollapsed()) {
-                                <span class="whitespace-nowrap truncate">{{ i18n.t(group.labelKey) }}</span>
-                              }
-                            </span>
-                            @if (!sidebarCollapsed()) {
-                              <mat-icon
-                                [class]="
-                                  'relative z-[2] !text-[16px] !w-4 !h-4 shrink-0 ' +
-                                  (openGroup() === group.id || isGroupRouteActive(group) ? 'text-white/85' : 'text-slate-400')
-                                "
-                              >
-                                {{ openGroup() === group.id ? 'expand_less' : 'expand_more' }}
-                              </mat-icon>
-                            }
-                          </button>
-                          @if (!sidebarCollapsed() && openGroup() === group.id && group.children) {
-                            <ul class="mt-1 ml-3.5 space-y-0.5 border-l border-slate-200 pl-2.5">
-                              @for (child of group.children; track child.route) {
-                                <li>
-                                  <a
-                                    [routerLink]="child.route"
-                                    routerLinkActive
-                                    #cRla="routerLinkActive"
-                                    [routerLinkActiveOptions]="{ exact: true }"
-                                    [class]="
-                                      'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors ' +
-                                      (cRla.isActive
-                                        ? 'text-[#032679] font-semibold bg-blue-50/80'
-                                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950')
-                                    "
-                                  >
-                                    <span
-                                      [class]="
-                                        'h-1.5 w-1.5 rounded-full shrink-0 ' +
-                                        (cRla.isActive ? 'bg-[#f37700]' : 'bg-slate-300')
-                                      "
-                                    ></span>
-                                    <span class="truncate">{{ i18n.t(child.labelKey) }}</span>
-                                  </a>
-                                </li>
-                              }
-                            </ul>
-                          }
-                        </div>
+                            <span class="truncate">{{ i18n.t(child.labelKey) }}</span>
+                          </a>
+                        </li>
                       }
-                    }
-                  </div>
-                }
-              </div>
+                    </ul>
+                  }
+                </div>
+              }
             }
           </nav>
         </div>
 
-        <!-- Bottom Store Plan & Admin Panel OTA Card (Lokzon Warm Style) -->
-        <div [class]="(sidebarCollapsed() ? 'p-2' : 'p-3') + ' border-t border-slate-200 bg-slate-50/60'">
+        <!-- Admin Panel Version & OTA Meta Card -->
+        <div [class]="(sidebarCollapsed() ? 'p-2' : 'p-3') + ' border-t border-border'">
           @if (!sidebarCollapsed()) {
-            <div class="rounded-xl border border-orange-200/80 bg-orange-50/45 p-3 text-xs">
-              @if (saas.activeTenant(); as t) {
-                <div class="flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="font-bold text-slate-950 truncate">{{ t.name }}</p>
-                    <p class="text-[11px] font-medium text-[#f37700] truncate">
-                      {{ t.packageName || t.packageId }} · {{ t.subscriptionDaysLeft ?? 14 }}d
-                    </p>
-                  </div>
-                  <a
-                    routerLink="/admin/settings/all-settings"
-                    title="Upgrade Plan"
-                    class="rounded-lg border border-orange-200 bg-white p-1.5 text-slate-600 hover:text-[#032679] shrink-0"
-                  >
-                    <mat-icon class="!text-[15px] !w-4 !h-4">diamond</mat-icon>
-                  </a>
-                </div>
-                <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-orange-100">
-                  <div class="gradient-brand h-full w-4/5 rounded-full"></div>
-                </div>
-              }
-              <div class="mt-2.5 flex items-center justify-between text-[11px] text-slate-500">
-                <span class="font-mono">{{ clientVersion() }}</span>
-                <span [class]="hasOtaUpdate() ? 'font-semibold text-amber-700' : 'font-medium text-emerald-700'">
-                  {{ hasOtaUpdate() ? i18n.t('shell.update_ready') : i18n.t('shell.up_to_date') }}
+            <div class="rounded-xl border border-border bg-background p-3 text-xs">
+              <div class="flex items-center justify-between text-foreground font-semibold">
+                <span class="flex items-center gap-1.5">
+                  <mat-icon class="!text-[15px] !w-4 !h-4 text-primary">info</mat-icon>
+                  <span>{{ i18n.t('shell.admin_panel') }}</span>
+                </span>
+                <span class="font-mono text-[11px] text-muted-foreground">{{ clientVersion() }}</span>
+              </div>
+              <p class="mt-1 text-[11px] text-muted-foreground">
+                {{ saas.platformSettings()?.lastUpdatedLabel || '20 Nov 2026' }}
+              </p>
+              <div class="mt-2 flex items-center justify-between">
+                <span [class]="hasOtaUpdate() ? 'text-[11px] font-semibold text-amber-600' : 'text-[11px] font-medium text-emerald-600'">
+                  {{ hasOtaUpdate() ? i18n.t('shell.update_ready') + ' (' + latestAdminVersion() + ')' : i18n.t('shell.up_to_date') }}
                 </span>
                 <button
                   type="button"
                   (click)="checkOtaUpdate()"
-                  class="font-semibold text-[#032679] hover:text-[#f37700]"
+                  class="font-semibold text-[11px] text-primary hover:underline"
                 >
                   {{ hasOtaUpdate() ? i18n.t('shell.install') : i18n.t('shell.check_ota') }}
                 </button>
@@ -298,7 +244,7 @@ interface NavSection {
               type="button"
               (click)="checkOtaUpdate()"
               [title]="i18n.t('shell.admin_panel') + ' ' + clientVersion() + (hasOtaUpdate() ? ' · ' + i18n.t('shell.update_ready') : '')"
-              class="flex w-full items-center justify-center rounded-lg border border-slate-200 bg-white py-2 text-slate-700 hover:bg-slate-100"
+              class="flex w-full items-center justify-center rounded-lg border border-border bg-background py-2 text-primary hover:bg-primary/5"
             >
               <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">
                 {{ hasOtaUpdate() ? 'system_update' : 'info' }}
@@ -310,124 +256,140 @@ interface NavSection {
 
       <!-- MAIN CONTENT COLUMN -->
       <div class="flex-1 min-w-0 flex flex-col">
-        <!-- Frosted Top Utility Bar (68px DropX Style) -->
-        <header class="sticky top-0 z-30 flex h-[68px] items-center justify-between gap-3 border-b border-slate-200 bg-white/90 backdrop-blur-md px-3.5 sm:px-6">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              (click)="mobileDrawerOpen.set(true)"
-              aria-label="Open menu drawer"
-              class="lg:hidden inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 shrink-0"
-            >
-              <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
-            </button>
-
-            <span class="lg:hidden text-sm font-bold text-slate-950 truncate">
-              {{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}
-            </span>
-            <span class="hidden lg:inline text-xs text-slate-500 whitespace-nowrap">
-              {{ i18n.t('shell.store_admin') }} <span class="mx-1.5">/</span>
-              <span class="font-semibold text-slate-950">{{ saas.activeTenant()?.name || i18n.t('shell.no_store') }}</span>
-            </span>
-          </div>
-
-          <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <!-- Instant EN / Bangla Switcher -->
-            <button
-              type="button"
-              (click)="i18n.toggleLang()"
-              [title]="i18n.bi('Switch to বাংলা', 'Switch to English')"
-              class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0"
-            >
-              <mat-icon class="!text-[15px] !w-4 !h-4 text-[#032679]">translate</mat-icon>
-              <span>{{ i18n.lang() === 'EN' ? 'বাং' : 'EN' }}</span>
-            </button>
-
-            @if (saas.activeTenant(); as t) {
-              <a
-                [routerLink]="['/store', t.slug]"
-                class="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0"
+        <!-- Global DropX Top Utility Bar (h-[68px]) -->
+        <header class="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-sm px-3.5 sm:px-6">
+          <div class="flex h-[68px] items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <!-- Mobile Header Menu Button -->
+              <button
+                type="button"
+                (click)="mobileDrawerOpen.set(true)"
+                aria-label="Open menu drawer"
+                class="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:border-primary/30 hover:text-primary shrink-0"
               >
-                <mat-icon class="!text-[16px] !w-4 !h-4 text-slate-600">storefront</mat-icon>
-                <span>{{ i18n.t('shell.view_store') }}</span>
+                <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
+              </button>
+
+              <span class="lg:hidden text-sm font-bold text-foreground truncate">
+                {{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}
+              </span>
+              <span class="hidden lg:inline text-xs text-muted-foreground whitespace-nowrap">
+                {{ i18n.t('shell.store_admin') }} <span class="mx-1.5">/</span>
+                <span class="font-semibold text-foreground">{{ saas.activeTenant()?.name || i18n.t('shell.no_store') }}</span>
+              </span>
+            </div>
+
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <!-- Quick Tutorial & Support Controls -->
+              <a
+                routerLink="/admin/tutorials"
+                class="hidden xl:inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 text-xs font-semibold text-red-600 transition-colors hover:bg-red-100/70 whitespace-nowrap shrink-0"
+              >
+                <mat-icon class="!text-[16px] !w-4 !h-4">play_circle</mat-icon>
+                <span>{{ i18n.bi('Tutorial', 'টিউটোরিয়াল') }}</span>
               </a>
 
               <a
-                routerLink="/admin/settings/all-settings"
-                class="custom-curved-btn gradient-brand hidden md:inline-flex min-h-[34px] px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0"
+                routerLink="/admin/support"
+                class="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-lg gradient-primary px-3.5 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
               >
-                <app-btn-bubbles />
-                <span class="btn-content">
-                  <mat-icon class="!text-[15px] !w-4 !h-4">diamond</mat-icon>
+                <mat-icon class="!text-[16px] !w-4 !h-4">support_agent</mat-icon>
+                <span>{{ i18n.bi('Support', 'সাপোর্ট') }}</span>
+              </a>
+
+              <!-- Instant EN / Bangla Switcher -->
+              <button
+                type="button"
+                (click)="i18n.toggleLang()"
+                [title]="i18n.bi('Switch to বাংলা', 'Switch to English')"
+                class="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary whitespace-nowrap shrink-0"
+              >
+                <mat-icon class="!text-[16px] !w-4 !h-4 text-primary">translate</mat-icon>
+                <span>{{ i18n.lang() === 'EN' ? 'বাং' : 'EN' }}</span>
+              </button>
+
+              @if (saas.activeTenant(); as t) {
+                <a
+                  [routerLink]="['/store', t.slug]"
+                  class="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary whitespace-nowrap shrink-0"
+                >
+                  <mat-icon class="!text-[16px] !w-4 !h-4 text-primary">storefront</mat-icon>
+                  <span>{{ i18n.t('shell.view_store') }}</span>
+                </a>
+
+                <a
+                  routerLink="/admin/settings/all-settings"
+                  class="hidden md:inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-950 px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-900 whitespace-nowrap shrink-0"
+                >
+                  <mat-icon class="!text-[15px] !w-4 !h-4 text-indigo-300">diamond</mat-icon>
                   <span>{{ t.packageName || t.packageId }} · {{ t.subscriptionDaysLeft ?? 14 }}d</span>
-                </span>
-              </a>
-            }
-
-            <app-pwa-install-button />
-
-            <a
-              routerLink="/admin/notifications"
-              class="relative inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100 shrink-0"
-              aria-label="Notifications"
-            >
-              <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">notifications</mat-icon>
-              @if (tenantAdmin.unreadNotificationCount() > 0) {
-                <span class="ml-1 font-mono text-[11px] font-bold text-[#f37700] tabular-nums">
-                  {{ tenantAdmin.unreadNotificationCount() }}
-                </span>
+                </a>
               }
-            </a>
 
-            @if (fb.isSuperAdmin()) {
+              <app-pwa-install-button />
+
               <a
-                routerLink="/super-admin"
-                class="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#032679] hover:bg-slate-100 whitespace-nowrap shrink-0"
+                routerLink="/admin/notifications"
+                class="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary shrink-0"
+                aria-label="Notifications"
               >
-                <mat-icon class="!text-[15px] !w-4 !h-4">admin_panel_settings</mat-icon>
-                <span>{{ i18n.t('shell.super') }}</span>
+                <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">notifications</mat-icon>
+                @if (tenantAdmin.unreadNotificationCount() > 0) {
+                  <span class="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 font-mono text-[10px] font-bold text-white tabular-nums">
+                    {{ tenantAdmin.unreadNotificationCount() }}
+                  </span>
+                }
               </a>
-            }
+
+              @if (fb.isSuperAdmin()) {
+                <a
+                  routerLink="/super-admin"
+                  class="hidden sm:inline-flex h-9 items-center gap-1 rounded-lg border border-primary/25 bg-primary/5 px-2.5 text-xs font-semibold text-primary hover:bg-primary/10 whitespace-nowrap shrink-0"
+                >
+                  <mat-icon class="!text-[15px] !w-4 !h-4">admin_panel_settings</mat-icon>
+                  <span>{{ i18n.t('shell.super') }}</span>
+                </a>
+              }
+            </div>
           </div>
         </header>
 
         <!-- Auth / Tenant Provisioning Gate -->
         @if (!fb.authReady()) {
           <div class="p-8 space-y-4">
-            <div class="h-8 w-56 rounded-lg bg-slate-200"></div>
+            <div class="h-8 w-56 animate-pulse rounded-lg bg-muted"></div>
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
               @for (i of [1, 2, 3, 4]; track i) {
-                <div class="h-24 rounded-xl bg-slate-200"></div>
+                <div class="h-24 animate-pulse rounded-xl bg-muted"></div>
               }
             </div>
           </div>
         } @else if (!fb.isSignedIn()) {
           <div class="p-6 lg:p-10 max-w-lg">
-            <div class="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
-              <div class="gradient-brand inline-flex h-11 w-11 items-center justify-center rounded-xl text-white">
+            <div class="dx-card p-6 sm:p-8 space-y-4">
+              <div class="flex h-12 w-12 items-center justify-center rounded-xl gradient-primary text-white">
                 <mat-icon class="!text-[24px]">storefront</mat-icon>
               </div>
-              <h1 class="mt-4 text-lg font-bold text-slate-950">
-                {{ i18n.bi('Sign in to open Store Admin', 'স্টোর অ্যাডমিন খুলতে সাইন ইন করুন') }}
-              </h1>
-              <p class="mt-1.5 text-sm text-slate-600">
-                {{ i18n.bi('Sign in with your Google merchant account to access your store dashboard, orders, products, and settings.', 'ড্যাশবোর্ড, অর্ডার, পণ্য এবং সেটিংস পরিচালনা করতে আপনার Google মার্চেন্ট অ্যাকাউন্ট দিয়ে সাইন ইন করুন।') }}
-              </p>
-              <div class="mt-5 flex flex-wrap gap-3">
+              <div>
+                <h1 class="text-lg font-bold text-foreground">
+                  {{ i18n.bi('Sign in to open Store Admin', 'স্টোর অ্যাডমিন খুলতে সাইন ইন করুন') }}
+                </h1>
+                <p class="mt-1 text-sm text-muted-foreground">
+                  {{ i18n.bi('Sign in with your Google merchant account to access your store dashboard, orders, products, and settings.', 'ড্যাশবোর্ড, অর্ডার, পণ্য এবং সেটিংস পরিচালনা করতে আপনার Google মার্চেন্ট অ্যাকাউন্ট দিয়ে সাইন ইন করুন।') }}
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-3">
                 <button
                   type="button"
                   (click)="signIn()"
-                  class="custom-curved-btn gradient-brand text-xs"
+                  class="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-white hover:bg-primary-600"
                 >
-                  <app-btn-bubbles />
-                  <span class="btn-content">
-                    <mat-icon class="!text-[16px] !w-4 !h-4">login</mat-icon>
-                    <span>{{ i18n.bi('Sign In with Google', 'Google দিয়ে সাইন ইন') }}</span>
-                  </span>
+                  <mat-icon class="!text-[16px] !w-4 !h-4">login</mat-icon>
+                  <span>{{ i18n.bi('Sign In with Google', 'Google দিয়ে সাইন ইন') }}</span>
                 </button>
                 <a
                   routerLink="/signup"
-                  class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 hover:bg-slate-100"
+                  class="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-4 py-2.5 text-xs font-medium text-foreground hover:bg-muted"
                 >
                   <span>{{ i18n.bi('Create a New Store', 'নতুন স্টোর তৈরি করুন') }}</span>
                 </a>
@@ -436,25 +398,24 @@ interface NavSection {
           </div>
         } @else if (!saas.activeTenant()) {
           <div class="p-6 lg:p-10 max-w-lg">
-            <div class="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
-              <div class="gradient-brand inline-flex h-11 w-11 items-center justify-center rounded-xl text-white">
+            <div class="dx-card p-6 sm:p-8 space-y-4">
+              <div class="flex h-12 w-12 items-center justify-center rounded-xl gradient-primary text-white">
                 <mat-icon class="!text-[24px]">add_business</mat-icon>
               </div>
-              <h1 class="mt-4 text-lg font-bold text-slate-950">
-                {{ i18n.bi('Create your first store', 'আপনার প্রথম স্টোর তৈরি করুন') }}
-              </h1>
-              <p class="mt-1 text-sm text-slate-600">
-                {{ i18n.bi('No store is linked to', 'কোনো স্টোর যুক্ত নেই') }} {{ fb.currentUser()?.email }}.
-              </p>
+              <div>
+                <h1 class="text-lg font-bold text-foreground">
+                  {{ i18n.bi('Create your first store', 'আপনার প্রথম স্টোর তৈরি করুন') }}
+                </h1>
+                <p class="mt-1 text-sm text-muted-foreground">
+                  {{ i18n.bi('No store is linked to', 'কোনো স্টোর যুক্ত নেই') }} {{ fb.currentUser()?.email }}.
+                </p>
+              </div>
               <a
                 routerLink="/signup"
-                class="custom-curved-btn gradient-brand mt-5 text-xs"
+                class="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-white hover:bg-primary-600"
               >
-                <app-btn-bubbles />
-                <span class="btn-content">
-                  <mat-icon class="!text-[16px] !w-4 !h-4">rocket_launch</mat-icon>
-                  <span>{{ i18n.bi('Provision Store Now', 'এখনই স্টোর চালু করুন') }}</span>
-                </span>
+                <mat-icon class="!text-[16px] !w-4 !h-4">rocket_launch</mat-icon>
+                <span>{{ i18n.bi('Provision Store Now', 'এখনই স্টোর চালু করুন') }}</span>
               </a>
             </div>
           </div>
@@ -469,7 +430,7 @@ interface NavSection {
     <!-- MOBILE PWA 5-TAB STICKY BOTTOM BAR (< 1024px) -->
     <nav
       aria-label="Mobile navigation"
-      class="fixed bottom-0 left-0 right-0 z-40 w-full grid grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-sm shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:hidden"
+      class="fixed bottom-0 left-0 right-0 z-40 w-full grid grid-cols-5 border-t border-border bg-card/95 backdrop-blur-sm shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:hidden"
     >
       <a
         routerLink="/admin/dashboard"
@@ -477,7 +438,7 @@ interface NavSection {
         #mDash="routerLinkActive"
         [class]="
           'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (mDash.isActive ? 'text-[#032679] font-bold' : 'text-slate-500')
+          (mDash.isActive ? 'text-primary font-semibold' : 'text-muted-foreground')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">space_dashboard</mat-icon>
@@ -489,7 +450,7 @@ interface NavSection {
         #mProd="routerLinkActive"
         [class]="
           'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (mProd.isActive ? 'text-[#032679] font-bold' : 'text-slate-500')
+          (mProd.isActive ? 'text-primary font-semibold' : 'text-muted-foreground')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">inventory_2</mat-icon>
@@ -501,7 +462,7 @@ interface NavSection {
         #mOrd="routerLinkActive"
         [class]="
           'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (mOrd.isActive ? 'text-[#032679] font-bold' : 'text-slate-500')
+          (mOrd.isActive ? 'text-primary font-semibold' : 'text-muted-foreground')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">reorder</mat-icon>
@@ -513,7 +474,7 @@ interface NavSection {
         #mNotif="routerLinkActive"
         [class]="
           'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (mNotif.isActive ? 'text-[#032679] font-bold' : 'text-slate-500')
+          (mNotif.isActive ? 'text-primary font-semibold' : 'text-muted-foreground')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">notifications</mat-icon>
@@ -522,7 +483,7 @@ interface NavSection {
       <button
         type="button"
         (click)="mobileDrawerOpen.set(true)"
-        class="flex flex-col items-center justify-center py-2 text-[11px] text-slate-600 hover:text-slate-950"
+        class="flex flex-col items-center justify-center py-2 text-[11px] text-muted-foreground hover:text-primary"
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
         <span>{{ i18n.t('mob.menu') }}</span>
@@ -536,36 +497,36 @@ interface NavSection {
           type="button"
           aria-label="Close mobile menu"
           (click)="mobileDrawerOpen.set(false)"
-          class="fixed inset-0 bg-black/50"
+          class="fixed inset-0 bg-black/45"
         ></button>
         <div
           role="dialog"
           aria-modal="true"
-          class="relative z-10 h-full w-80 max-w-[85vw] bg-white p-4 overflow-y-auto flex flex-col justify-between"
+          class="relative z-10 h-full w-80 max-w-[85vw] bg-card p-4 overflow-y-auto flex flex-col justify-between shadow-xl"
         >
           <div>
-            <div class="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <span class="gradient-brand flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white">
-                  {{ (saas.activeTenant()?.name || 'E').slice(0, 1).toUpperCase() }}
+            <div class="flex items-center justify-between border-b border-border pb-3">
+              <div class="flex items-center gap-2">
+                <span class="flex h-7 w-7 items-center justify-center rounded-lg gradient-primary text-white">
+                  <mat-icon class="!text-[16px] !w-4 !h-4">storefront</mat-icon>
                 </span>
-                <span class="text-sm font-bold text-slate-950 truncate">{{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}</span>
+                <span class="text-sm font-bold text-foreground">{{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}</span>
               </div>
               <button
                 type="button"
                 (click)="mobileDrawerOpen.set(false)"
-                class="rounded-md p-1 text-slate-500 hover:bg-slate-100"
+                class="rounded-lg p-1 text-muted-foreground hover:bg-muted"
               >
                 <mat-icon>close</mat-icon>
               </button>
             </div>
 
             @if (saas.myTenants().length > 1) {
-              <div class="mt-3 pb-2 border-b border-slate-100">
+              <div class="mt-3 pb-2 border-b border-border">
                 <select
                   [value]="saas.activeTenant()?.id || ''"
                   (change)="switchTenant($any($event.target).value)"
-                  class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-900"
+                  class="w-full rounded-lg border border-input bg-background px-2.5 py-2 text-xs font-medium text-foreground"
                 >
                   @for (t of saas.myTenants(); track t.id) {
                     <option [value]="t.id">{{ t.name }} (/{{ t.slug }})</option>
@@ -574,147 +535,118 @@ interface NavSection {
               </div>
             }
 
-            <nav aria-label="Store Admin Drawer Menu" class="mt-3 space-y-3">
-              @for (section of navSections; track section.id) {
-                <div>
-                  <p class="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    {{ i18n.t(section.labelKey) }}
-                  </p>
-                  <div class="mt-1 space-y-1">
-                    @for (group of section.groups; track group.id) {
-                      @if (group.route) {
-                        <a
-                          [routerLink]="group.route"
-                          routerLinkActive
-                          #mRla="routerLinkActive"
-                          (click)="mobileDrawerOpen.set(false)"
-                          [class]="
-                            'flex items-center justify-between gap-2.5 text-xs font-medium transition-colors ' +
-                            (mRla.isActive
-                              ? 'custom-curved-btn gradient-brand w-full px-3 py-2.5 min-h-[40px] text-white shadow-xs'
-                              : group.highlighted
-                                ? 'rounded-xl border border-orange-200 bg-orange-50/60 px-3 py-2.5 text-slate-900 font-semibold'
-                                : 'rounded-xl px-3 py-2.5 text-slate-700 hover:bg-slate-100 hover:text-slate-950')
-                          "
-                        >
-                          @if (mRla.isActive) {
-                            <app-btn-bubbles />
-                          }
-                          <span [class]="(mRla.isActive ? 'btn-content ' : 'flex items-center ') + 'gap-2.5 min-w-0'">
-                            <mat-icon
-                              [class]="
-                                '!text-[18px] !w-[18px] !h-[18px] shrink-0 ' +
-                                (!mRla.isActive && group.highlighted ? 'text-[#f37700]' : '')
-                              "
-                            >
-                              {{ group.icon }}
-                            </mat-icon>
-                            <span class="truncate">{{ i18n.t(group.labelKey) }}</span>
-                          </span>
-                          @if (group.highlighted) {
-                            <span
-                              [class]="
-                                'relative z-[2] rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider shrink-0 ' +
-                                (mRla.isActive ? 'bg-white/20 text-white' : 'bg-[#032679] text-white')
-                              "
-                            >
-                              PRO
-                            </span>
-                          }
-                          @if (group.route === '/admin/notifications' && tenantAdmin.unreadNotificationCount() > 0) {
-                            <span class="relative z-[2] font-mono text-[11px] font-bold tabular-nums">{{ tenantAdmin.unreadNotificationCount() }}</span>
-                          }
-                        </a>
-                      } @else if (group.children) {
-                        <div>
-                          <button
-                            type="button"
-                            (click)="toggleGroup(group.id)"
-                            [attr.aria-expanded]="openGroup() === group.id"
-                            [class]="
-                              'flex w-full items-center justify-between gap-2 text-xs font-medium transition-colors ' +
-                              (openGroup() === group.id || isGroupRouteActive(group)
-                                ? 'custom-curved-btn gradient-navy px-3 py-2.5 min-h-[40px] text-white'
-                                : 'rounded-xl px-3 py-2.5 text-slate-700 hover:bg-slate-100 hover:text-slate-950')
-                            "
-                          >
-                            @if (openGroup() === group.id || isGroupRouteActive(group)) {
-                              <app-btn-bubbles />
-                            }
-                            <span [class]="(openGroup() === group.id || isGroupRouteActive(group) ? 'btn-content ' : 'flex items-center ') + 'gap-2.5 min-w-0'">
-                              <mat-icon class="!text-[18px] !w-[18px] !h-[18px] shrink-0">{{ group.icon }}</mat-icon>
-                              <span class="truncate">{{ i18n.t(group.labelKey) }}</span>
-                            </span>
-                            <mat-icon
-                              [class]="
-                                'relative z-[2] !text-[16px] !w-4 !h-4 shrink-0 ' +
-                                (openGroup() === group.id || isGroupRouteActive(group) ? 'text-white/85' : 'text-slate-400')
-                              "
-                            >
-                              {{ openGroup() === group.id ? 'expand_less' : 'expand_more' }}
-                            </mat-icon>
-                          </button>
+            <nav aria-label="Store Admin Drawer Menu" class="mt-3 space-y-1">
+              @for (group of navGroups; track group.id) {
+                @if (group.route) {
+                  <a
+                    [routerLink]="group.route"
+                    routerLinkActive
+                    #mRla="routerLinkActive"
+                    (click)="mobileDrawerOpen.set(false)"
+                    [class]="
+                      'flex items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium transition-colors ' +
+                      (mRla.isActive
+                        ? 'gradient-primary text-white shadow-sm'
+                        : group.highlighted
+                          ? 'border border-emerald-200 bg-emerald-50/80 text-emerald-950 font-semibold hover:bg-emerald-100/80'
+                          : 'text-gray-700 hover:bg-muted hover:text-foreground')
+                    "
+                  >
+                    <span class="flex items-center gap-2.5 min-w-0">
+                      <mat-icon
+                        [class]="
+                          '!text-[18px] !w-[18px] !h-[18px] shrink-0 ' +
+                          (mRla.isActive ? 'text-white' : group.highlighted ? 'text-emerald-700' : 'text-gray-500')
+                        "
+                      >
+                        {{ group.icon }}
+                      </mat-icon>
+                      <span class="truncate">{{ i18n.t(group.labelKey) }}</span>
+                    </span>
+                    @if (group.highlighted) {
+                      <span
+                        [class]="
+                          'rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ' +
+                          (mRla.isActive ? 'bg-white/20 text-white' : 'bg-emerald-600 text-white')
+                        "
+                      >
+                        PRO
+                      </span>
+                    }
+                    @if (group.route === '/admin/notifications' && tenantAdmin.unreadNotificationCount() > 0) {
+                      <span class="font-mono text-[11px] tabular-nums">{{ tenantAdmin.unreadNotificationCount() }}</span>
+                    }
+                  </a>
+                } @else if (group.children) {
+                  <div>
+                    <button
+                      type="button"
+                      (click)="toggleGroup(group.id)"
+                      [attr.aria-expanded]="openGroup() === group.id"
+                      [class]="
+                        'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-xs font-medium transition-colors ' +
+                        (openGroup() === group.id || isGroupRouteActive(group)
+                          ? 'bg-primary/10 text-primary font-semibold'
+                          : 'text-gray-700 hover:bg-muted hover:text-foreground')
+                      "
+                    >
+                      <span class="flex items-center gap-2.5 min-w-0">
+                        <mat-icon class="!text-[18px] !w-[18px] !h-[18px] shrink-0">{{ group.icon }}</mat-icon>
+                        <span class="truncate">{{ i18n.t(group.labelKey) }}</span>
+                      </span>
+                      <mat-icon class="!text-[16px] !w-4 !h-4 shrink-0">
+                        {{ openGroup() === group.id ? 'expand_less' : 'expand_more' }}
+                      </mat-icon>
+                    </button>
 
-                          @if (openGroup() === group.id) {
-                            <ul class="mt-1 ml-4 space-y-0.5 border-l border-slate-200 pl-3">
-                              @for (child of group.children; track child.route) {
-                                <li>
-                                  <a
-                                    [routerLink]="child.route"
-                                    routerLinkActive
-                                    #mChildRla="routerLinkActive"
-                                    [routerLinkActiveOptions]="{ exact: true }"
-                                    (click)="mobileDrawerOpen.set(false)"
-                                    [class]="
-                                      'flex items-center gap-2 rounded-md px-2.5 py-2 text-xs transition-colors ' +
-                                      (mChildRla.isActive
-                                        ? 'text-[#032679] font-semibold bg-blue-50'
-                                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950')
-                                    "
-                                  >
-                                    <span
-                                      [class]="
-                                        'h-1.5 w-1.5 rounded-full shrink-0 ' +
-                                        (mChildRla.isActive ? 'bg-[#f37700]' : 'bg-slate-300')
-                                      "
-                                    ></span>
-                                    <span class="truncate">{{ i18n.t(child.labelKey) }}</span>
-                                  </a>
-                                </li>
-                              }
-                            </ul>
-                          }
-                        </div>
-                      }
+                    @if (openGroup() === group.id) {
+                      <ul class="mt-1 ml-4 space-y-0.5 border-l border-border pl-3">
+                        @for (child of group.children; track child.route) {
+                          <li>
+                            <a
+                              [routerLink]="child.route"
+                              routerLinkActive
+                              #mChildRla="routerLinkActive"
+                              [routerLinkActiveOptions]="{ exact: true }"
+                              (click)="mobileDrawerOpen.set(false)"
+                              [class]="
+                                'flex items-center gap-2 rounded-md px-2.5 py-2 text-xs transition-colors ' +
+                                (mChildRla.isActive
+                                  ? 'text-primary font-semibold bg-primary/10'
+                                  : 'text-muted-foreground hover:bg-muted hover:text-foreground')
+                              "
+                            >
+                              <span class="truncate">{{ i18n.t(child.labelKey) }}</span>
+                            </a>
+                          </li>
+                        }
+                      </ul>
                     }
                   </div>
-                </div>
+                }
               }
             </nav>
           </div>
 
-          <div class="border-t border-slate-200 pt-3 mt-4 space-y-2">
+          <div class="border-t border-border pt-3 mt-4 space-y-2">
             @if (fb.isSuperAdmin()) {
               <a
                 routerLink="/super-admin"
                 (click)="mobileDrawerOpen.set(false)"
-                class="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-[#032679]"
+                class="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary"
               >
                 <mat-icon class="!text-[16px] !w-4 !h-4">admin_panel_settings</mat-icon>
-                <span>{{ i18n.t('sa.title') }} Super Admin</span>
+                <span>{{ i18n.t('sa.title') }}</span>
               </a>
             }
             @if (saas.activeTenant(); as t) {
               <a
                 [routerLink]="['/store', t.slug]"
                 (click)="mobileDrawerOpen.set(false)"
-                class="custom-curved-btn gradient-brand flex w-full justify-start px-3 py-2 min-h-[38px] text-xs"
+                class="flex items-center gap-2 rounded-lg bg-primary px-3 py-2.5 text-xs font-semibold text-white"
               >
-                <app-btn-bubbles />
-                <span class="btn-content">
-                  <mat-icon class="!text-[16px] !w-4 !h-4">storefront</mat-icon>
-                  <span>{{ i18n.t('shell.visit_store') }}</span>
-                </span>
+                <mat-icon class="!text-[16px] !w-4 !h-4">storefront</mat-icon>
+                <span>{{ i18n.t('shell.visit_store') }}</span>
               </a>
             }
             <button
@@ -743,26 +675,26 @@ interface NavSection {
           role="dialog"
           aria-modal="true"
           aria-labelledby="ota-dialog-title"
-          class="relative z-10 w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-lg space-y-5"
+          class="relative z-10 w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-xl space-y-5"
         >
-          <div class="gradient-brand mx-auto flex h-12 w-12 items-center justify-center rounded-xl text-white">
+          <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-xl gradient-primary text-white">
             <mat-icon class="!text-[24px]">download</mat-icon>
           </div>
 
           <div>
-            <h2 id="ota-dialog-title" class="text-lg font-bold text-slate-950">{{ i18n.t('shell.update_available') }}</h2>
-            <p class="mt-1 text-xs text-slate-600">{{ i18n.t('shell.update_subtitle') }}</p>
+            <h2 id="ota-dialog-title" class="text-lg font-bold text-foreground">{{ i18n.t('shell.update_available') }}</h2>
+            <p class="mt-1 text-xs text-muted-foreground">{{ i18n.t('shell.update_subtitle') }}</p>
           </div>
 
-          <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left">
+          <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-xl border border-border bg-background px-4 py-3 text-left">
             <div>
-              <p class="text-[10px] font-semibold text-slate-500">{{ i18n.t('shell.current_ver') }}</p>
-              <p class="mt-0.5 font-mono text-xs font-bold text-slate-900">{{ clientVersion() }}</p>
+              <p class="text-[10px] font-semibold text-muted-foreground">{{ i18n.t('shell.current_ver') }}</p>
+              <p class="mt-0.5 font-mono text-xs font-bold text-foreground">{{ clientVersion() }}</p>
             </div>
-            <mat-icon class="!text-[16px] !w-4 !h-4 text-slate-400">arrow_forward</mat-icon>
+            <mat-icon class="!text-[16px] !w-4 !h-4 text-muted-foreground">arrow_forward</mat-icon>
             <div class="text-right">
-              <p class="text-[10px] font-semibold text-slate-500">{{ i18n.t('shell.latest_ver') }}</p>
-              <p class="mt-0.5 font-mono text-xs font-bold text-[#032679]">{{ latestAdminVersion() }}</p>
+              <p class="text-[10px] font-semibold text-muted-foreground">{{ i18n.t('shell.latest_ver') }}</p>
+              <p class="mt-0.5 font-mono text-xs font-bold text-primary">{{ latestAdminVersion() }}</p>
             </div>
           </div>
 
@@ -771,17 +703,14 @@ interface NavSection {
               type="button"
               (click)="applyOtaUpdate()"
               [disabled]="applyingOta()"
-              class="custom-curved-btn gradient-brand w-full text-xs disabled:opacity-60"
+              class="w-full rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-white hover:bg-primary-600 disabled:opacity-60"
             >
-              <app-btn-bubbles />
-              <span class="btn-content">
-                {{ applyingOta() ? i18n.t('shell.updating') : i18n.t('shell.update_now') }}
-              </span>
+              {{ applyingOta() ? i18n.t('shell.updating') : i18n.t('shell.update_now') }}
             </button>
             <button
               type="button"
               (click)="dismissOtaModal()"
-              class="w-full rounded-xl px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+              class="w-full rounded-xl px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               {{ i18n.t('shell.not_now') }}
             </button>
@@ -804,7 +733,6 @@ export class StoreAdminShell {
 
   readonly sidebarCollapsed = signal(false);
   readonly openGroup = signal<string | null>(null);
-  readonly openSections = signal<Set<string>>(new Set(['overview', 'store', 'growth', 'design', 'finance', 'admin']));
   readonly currentUrl = signal<string>('');
   readonly mobileDrawerOpen = signal(false);
 
@@ -826,120 +754,86 @@ export class StoreAdminShell {
     () => this.otaForcedOpen() || (this.hasOtaUpdate() && !this.otaDismissed()),
   );
 
-  readonly navSections: NavSection[] = [
+  readonly navGroups: NavGroup[] = [
+    { id: 'dashboard', labelKey: 'nav.dashboard', icon: 'space_dashboard', route: '/admin/dashboard' },
     {
-      id: 'overview',
-      labelKey: 'sec.overview',
-      groups: [{ id: 'dashboard', labelKey: 'nav.dashboard', icon: 'space_dashboard', route: '/admin/dashboard' }],
-    },
-    {
-      id: 'store',
-      labelKey: 'sec.store',
-      groups: [
-        {
-          id: 'orders',
-          labelKey: 'nav.orders',
-          icon: 'shopping_bag',
-          children: [
-            { labelKey: 'nav.orders_all', route: '/admin/orders' },
-            { labelKey: 'nav.orders_incomplete', route: '/admin/orders/incomplete' },
-            { labelKey: 'nav.fraud_shield', route: '/admin/fraud-shield' },
-          ],
-        },
-        {
-          id: 'catalog',
-          labelKey: 'nav.products_catalog',
-          icon: 'inventory_2',
-          children: [
-            { labelKey: 'nav.products_all', route: '/admin/products' },
-            { labelKey: 'nav.categories', route: '/admin/catalog' },
-          ],
-        },
-        { id: 'customers', labelKey: 'nav.customers', icon: 'groups', route: '/admin/customers' },
-        {
-          id: 'landing',
-          labelKey: 'nav.landing_offers',
-          icon: 'campaign',
-          children: [
-            { labelKey: 'nav.landing_pages', route: '/admin/landing-pages' },
-            { labelKey: 'nav.offers_coupons', route: '/admin/marketing/offers' },
-          ],
-        },
+      id: 'orders',
+      labelKey: 'nav.orders',
+      icon: 'shopping_bag',
+      children: [
+        { labelKey: 'nav.orders_all', route: '/admin/orders' },
+        { labelKey: 'nav.orders_incomplete', route: '/admin/orders/incomplete' },
+        { labelKey: 'nav.fraud_shield', route: '/admin/fraud-shield' },
       ],
     },
     {
-      id: 'growth',
-      labelKey: 'sec.growth',
-      groups: [
-        { id: 'fraud_checker_api', labelKey: 'nav.fraud_checker_api', icon: 'verified_user', route: '/admin/fraud-checker-api', highlighted: true },
-        { id: 'pixel_isolate', labelKey: 'nav.pixel_isolate', icon: 'ads_click', route: '/admin/pixel-isolate', highlighted: true },
+      id: 'catalog',
+      labelKey: 'nav.products_catalog',
+      icon: 'inventory_2',
+      children: [
+        { labelKey: 'nav.products_all', route: '/admin/products' },
+        { labelKey: 'nav.categories', route: '/admin/catalog' },
       ],
     },
     {
-      id: 'design',
-      labelKey: 'sec.design',
-      groups: [
-        { id: 'theme', labelKey: 'nav.theme_studio', icon: 'dashboard_customize', route: '/admin/customization/theme-view' },
-        {
-          id: 'content',
-          labelKey: 'nav.content_cms',
-          icon: 'article',
-          children: [
-            { labelKey: 'nav.blogs', route: '/admin/content/blogs' },
-            { labelKey: 'nav.media_gallery', route: '/admin/content/media' },
-            { labelKey: 'nav.policy_pages', route: '/admin/content/pages' },
-            { labelKey: 'nav.reviews', route: '/admin/content/reviews' },
-          ],
-        },
+      id: 'landing',
+      labelKey: 'nav.landing_offers',
+      icon: 'campaign',
+      children: [
+        { labelKey: 'nav.landing_pages', route: '/admin/landing-pages' },
+        { labelKey: 'nav.offers_coupons', route: '/admin/marketing/offers' },
+      ],
+    },
+    { id: 'theme', labelKey: 'nav.theme_studio', icon: 'dashboard_customize', route: '/admin/customization/theme-view' },
+    { id: 'fraud_checker_api', labelKey: 'nav.fraud_checker_api', icon: 'verified_user', route: '/admin/fraud-checker-api', highlighted: true },
+    { id: 'pixel_isolate', labelKey: 'nav.pixel_isolate', icon: 'ads_click', route: '/admin/pixel-isolate', highlighted: true },
+    {
+      id: 'content',
+      labelKey: 'nav.content_cms',
+      icon: 'article',
+      children: [
+        { labelKey: 'nav.blogs', route: '/admin/content/blogs' },
+        { labelKey: 'nav.media_gallery', route: '/admin/content/media' },
+        { labelKey: 'nav.policy_pages', route: '/admin/content/pages' },
+        { labelKey: 'nav.reviews', route: '/admin/content/reviews' },
+      ],
+    },
+    { id: 'settings', labelKey: 'nav.settings_hub', icon: 'settings', route: '/admin/settings/all-settings' },
+    { id: 'customers', labelKey: 'nav.customers', icon: 'groups', route: '/admin/customers' },
+    {
+      id: 'accounts',
+      labelKey: 'nav.accounts_finance',
+      icon: 'account_balance',
+      children: [
+        { labelKey: 'nav.wallets_ledger', route: '/admin/accounts/ledger' },
+        { labelKey: 'nav.asset_valuation', route: '/admin/reports/asset-valuation' },
       ],
     },
     {
-      id: 'finance',
-      labelKey: 'sec.finance',
-      groups: [
-        {
-          id: 'accounts',
-          labelKey: 'nav.accounts_finance',
-          icon: 'account_balance',
-          children: [
-            { labelKey: 'nav.wallets_ledger', route: '/admin/accounts/ledger' },
-            { labelKey: 'nav.asset_valuation', route: '/admin/reports/asset-valuation' },
-          ],
-        },
-        {
-          id: 'erp',
-          labelKey: 'nav.suppliers_erp',
-          icon: 'local_shipping',
-          children: [
-            { labelKey: 'nav.suppliers_all', route: '/admin/suppliers' },
-            { labelKey: 'nav.direct_purchase', route: '/admin/suppliers/direct-purchase' },
-            { labelKey: 'nav.purchase_history', route: '/admin/suppliers/purchase-history' },
-            { labelKey: 'nav.requisitions', route: '/admin/requisitions' },
-            { labelKey: 'nav.stock_adjustment', route: '/admin/stock-adjustment' },
-            { labelKey: 'nav.damage_inventory', route: '/admin/damage' },
-          ],
-        },
+      id: 'erp',
+      labelKey: 'nav.suppliers_erp',
+      icon: 'local_shipping',
+      children: [
+        { labelKey: 'nav.suppliers_all', route: '/admin/suppliers' },
+        { labelKey: 'nav.direct_purchase', route: '/admin/suppliers/direct-purchase' },
+        { labelKey: 'nav.purchase_history', route: '/admin/suppliers/purchase-history' },
+        { labelKey: 'nav.requisitions', route: '/admin/requisitions' },
+        { labelKey: 'nav.stock_adjustment', route: '/admin/stock-adjustment' },
+        { labelKey: 'nav.damage_inventory', route: '/admin/damage' },
       ],
     },
+    { id: 'notifications', labelKey: 'nav.notifications', icon: 'notifications', route: '/admin/notifications' },
     {
-      id: 'admin',
-      labelKey: 'sec.admin',
-      groups: [
-        { id: 'settings', labelKey: 'nav.settings_hub', icon: 'settings', route: '/admin/settings/all-settings' },
-        { id: 'notifications', labelKey: 'nav.notifications', icon: 'notifications', route: '/admin/notifications' },
-        {
-          id: 'support',
-          labelKey: 'nav.support_staff',
-          icon: 'support_agent',
-          children: [
-            { labelKey: 'nav.support_tickets', route: '/admin/support' },
-            { labelKey: 'nav.tutorials', route: '/admin/tutorials' },
-            { labelKey: 'nav.changelog', route: '/admin/changelog' },
-            { labelKey: 'nav.staff_rbac', route: '/admin/staff' },
-            { labelKey: 'nav.staff_office', route: '/admin/staff/office-management' },
-            { labelKey: 'nav.store_profile', route: '/admin/profile' },
-          ],
-        },
+      id: 'support',
+      labelKey: 'nav.support_staff',
+      icon: 'support_agent',
+      children: [
+        { labelKey: 'nav.support_tickets', route: '/admin/support' },
+        { labelKey: 'nav.tutorials', route: '/admin/tutorials' },
+        { labelKey: 'nav.changelog', route: '/admin/changelog' },
+        { labelKey: 'nav.staff_rbac', route: '/admin/staff' },
+        { labelKey: 'nav.staff_office', route: '/admin/staff/office-management' },
+        { labelKey: 'nav.store_profile', route: '/admin/profile' },
       ],
     },
   ];
@@ -986,32 +880,10 @@ export class StoreAdminShell {
   private syncGroupWithUrl(url: string): void {
     const clean = url.split('?')[0];
     this.currentUrl.set(clean);
-    for (const section of this.navSections) {
-      const matchingGroup = section.groups.find(
-        (g) =>
-          (g.route && (clean === g.route || clean.startsWith(g.route + '/'))) ||
-          g.children?.some((c) => clean === c.route || clean.startsWith(c.route + '/')),
-      );
-      if (matchingGroup) {
-        this.openSections.update((set) => {
-          const next = new Set(set);
-          next.add(section.id);
-          return next;
-        });
-        this.openGroup.set(matchingGroup.children ? matchingGroup.id : null);
-        return;
-      }
-    }
-    this.openGroup.set(null);
-  }
-
-  toggleSection(sectionId: string): void {
-    this.openSections.update((set) => {
-      const next = new Set(set);
-      if (next.has(sectionId)) next.delete(sectionId);
-      else next.add(sectionId);
-      return next;
-    });
+    const matching = this.navGroups.find((g) =>
+      g.children?.some((c) => clean === c.route || clean.startsWith(c.route + '/')),
+    );
+    this.openGroup.set(matching ? matching.id : null);
   }
 
   isGroupRouteActive(group: NavGroup): boolean {
@@ -1054,13 +926,7 @@ export class StoreAdminShell {
     try {
       await this.fb.signInWithGoogle();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in was not completed.';
-      const isPopupBlocked = msg.toLowerCase().includes('popup-blocked') || msg.toLowerCase().includes('popup-closed');
-      this.toast.show(
-        'Sign-in failed',
-        isPopupBlocked ? 'Please allow the Google sign-in popup in your browser.' : msg,
-        'warning',
-      );
+      this.toast.show('Sign-in failed', this.fb.formatAuthError(err), 'danger');
     }
   }
 

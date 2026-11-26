@@ -6,22 +6,18 @@ import { FirebaseService } from '../../core/firebase/firebase.service';
 import { SaasStoreService } from '../../core/services/saas-store.service';
 import { ToastService } from '../../core/services/toast.service';
 import { PwaInstallButton } from '../../shared/pwa/pwa-install-button';
-import { BtnBubbles } from '../../shared/ui/btn-bubbles';
 
 @Component({
   selector: 'app-landing-page',
-  imports: [RouterLink, MatIconModule, DecimalPipe, PwaInstallButton, BtnBubbles],
+  imports: [RouterLink, MatIconModule, DecimalPipe, PwaInstallButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="min-h-screen bg-zinc-50 text-zinc-950">
       <!-- Strict 3-Zone Top Bar Contract -->
       <header class="sticky top-0 z-40 border-b border-zinc-200 bg-white/95 backdrop-blur-sm">
         <div class="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
-          <a routerLink="/" class="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0">
-            <span class="gradient-brand flex h-8 w-8 items-center justify-center rounded-lg text-xs font-extrabold text-white shadow-xs">
-              E
-            </span>
-            <span>{{ settings()?.brandName || 'Ecomsentrix' }}</span>
+          <a routerLink="/" class="text-lg font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0">
+            {{ settings()?.brandName || 'Ecomsentrix' }}
           </a>
 
           <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-600">
@@ -44,24 +40,18 @@ import { BtnBubbles } from '../../shared/ui/btn-bubbles';
             } @else if (store.myTenants().length > 0) {
               <a
                 routerLink="/admin/dashboard"
-                class="custom-curved-btn gradient-brand min-h-[36px] px-4 py-2 text-xs whitespace-nowrap shrink-0"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
               >
-                <app-btn-bubbles />
-                <span class="btn-content">
-                  <mat-icon class="!text-[16px] !w-4 !h-4">space_dashboard</mat-icon>
-                  <span>Store Admin</span>
-                </span>
+                <mat-icon class="!text-[16px] !w-4 !h-4">space_dashboard</mat-icon>
+                <span>Store Admin</span>
               </a>
             } @else {
               <a
                 routerLink="/signup"
-                class="custom-curved-btn gradient-brand min-h-[36px] px-4 py-2 text-xs whitespace-nowrap shrink-0"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 whitespace-nowrap shrink-0"
               >
-                <app-btn-bubbles />
-                <span class="btn-content">
-                  <mat-icon class="!text-[16px] !w-4 !h-4">rocket_launch</mat-icon>
-                  <span>{{ settings()?.heroCtaText || 'Create Your Store' }}</span>
-                </span>
+                <mat-icon class="!text-[16px] !w-4 !h-4">rocket_launch</mat-icon>
+                <span>{{ settings()?.heroCtaText || 'Create Your Store' }}</span>
               </a>
             }
           </div>
@@ -89,13 +79,10 @@ import { BtnBubbles } from '../../shared/ui/btn-bubbles';
               <div class="mt-8 flex flex-wrap items-center gap-3">
                 <a
                   routerLink="/signup"
-                  class="custom-curved-btn gradient-brand text-sm whitespace-nowrap shrink-0"
+                  class="inline-flex items-center gap-2 rounded-lg bg-zinc-950 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-zinc-800 whitespace-nowrap shrink-0"
                 >
-                  <app-btn-bubbles />
-                  <span class="btn-content">
-                    <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">storefront</mat-icon>
-                    <span>Start 14-Day Free Trial</span>
-                  </span>
+                  <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">storefront</mat-icon>
+                  <span>Start 14-Day Free Trial</span>
                 </a>
                 <a
                   routerLink="/admin/dashboard"
@@ -376,12 +363,7 @@ export class LandingPage {
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Please allow the Google sign-in popup.';
-      this.toast.show(
-        'Sign-in failed',
-        msg.toLowerCase().includes('popup') ? 'Please allow the Google sign-in popup in your browser.' : msg,
-        'danger',
-      );
+      this.toast.show('Sign-in failed', this.fb.formatAuthError(err), 'danger');
     }
   }
 

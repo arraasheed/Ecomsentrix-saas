@@ -222,7 +222,6 @@ export class SaasStoreService {
           settings.platformBnFontFamily,
           settings.platformBnFontUrl,
         );
-        this.fonts.applyBrandColors(settings.primaryColor, settings.accentColor);
       }
 
       this.packages.set([...pkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
@@ -733,11 +732,9 @@ export class SaasStoreService {
         platformEnFontFamily: 'Plus Jakarta Sans',
         platformBnFontFamily: 'Anek Bangla',
         platformEnFontUrl:
-          'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap',
+          'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap',
         platformBnFontUrl:
           'https://fonts.googleapis.com/css2?family=Anek+Bangla:wght@400;500;600;700&display=swap',
-        primaryColor: '#032679',
-        accentColor: '#f37700',
         manualBkashNumber: '01700-000111',
         manualNagadNumber: '01800-000222',
         supportWhatsapp: '01700000111',

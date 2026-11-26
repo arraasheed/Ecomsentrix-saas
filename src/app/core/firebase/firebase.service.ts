@@ -57,7 +57,11 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export const SUPER_ADMIN_EMAIL = 'ahmedbijoybd@gmail.com';
+export const SUPER_ADMIN_EMAIL = 'shopnohinbalokbd@gmail.com';
+export const SUPER_ADMIN_EMAILS: readonly string[] = [
+  'shopnohinbalokbd@gmail.com',
+  'ahmedbijoybd@gmail.com',
+];
 
 @Injectable({
   providedIn: 'root',
@@ -78,7 +82,7 @@ export class FirebaseService {
   readonly isSignedIn = computed(() => this.currentUser() !== null);
   readonly isSuperAdmin = computed(() => {
     const u = this.currentUser();
-    return Boolean(u && u.emailVerified && u.email === SUPER_ADMIN_EMAIL);
+    return Boolean(u && u.emailVerified && u.email && SUPER_ADMIN_EMAILS.includes(u.email));
   });
 
   constructor() {
@@ -119,6 +123,19 @@ export class FirebaseService {
       this.lastAuthError.set(msg);
       throw error;
     }
+  }
+
+  formatAuthError(error: unknown): string {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
+    const message = error instanceof Error && error.message ? error.message : String(error ?? '');
+
+    if (code === 'auth/popup-blocked' || message.includes('auth/popup-blocked')) {
+      return 'Popup was blocked by your browser (auth/popup-blocked). Please allow popups or open the app preview in a new tab and try again.';
+    }
+    return message || 'Google Sign-In failed.';
   }
 
   async signOut(): Promise<void> {

@@ -50,6 +50,7 @@
   - [x] **5.5.2** Extend `EN / বাংলা` translation + clean table/card visual polish to remaining Store Admin pages (`Orders`, `Incomplete Orders`, `Products & Catalog`, `Landing Pages`, `Offers`, `Theme Studio`, `Accounts & Inventory ERP`)
   - [x] **5.5.3** Visual polish pass on **Storefront Templates & Theme Builder Blocks** (`Dhaka Minimal Editorial`, `Boutique Express COD`, all 16 slot blocks, Quick-View PDP modal & mobile checkout drawer)
 - [x] **5.6** **Store Admin Dashboard A-to-Z Overview & Analytics Upgrade** (24 responsive KPI cards — 6 visible on mobile / 10 on desktop with `See More / See Less` toggle including Live Fraud Detection, Meta Pixel Isolate, Inventory Cost/Retail Valuation, Damage, Expenses, Net Profit & Supplier Due — plus interactive `Profit & Sales Revenue` bar chart & `Sales by Category` donut chart)
+- [x] **5.7** **DropX Admin Design System Upgrade (`styles.css`, `shared/ui/*`, Super Admin Control Plane & Store Admin Shell/Dashboard):** Indigo primary (`#6366f1`), `.gradient-*` KPI cards (`DxGradientCard`), semantic `DxBadge`, `.data-table`, collapsible workspace sidebars, quick-jump grids & grouped navigation while preserving all Firebase/Firestore multi-tenant workflows.
 
 ## Phase 6: Content, Trust & Security Modules *(Active Phase)*
 - [x] **6.1** Blogs, Media Gallery & Storefront Policy Pages (`/about`, `/return-policy`, `/terms`, `/privacy-policy`, `/blog`) with Store Admin Content CMS, Firestore security rules & blueprint sync, and live Storefront footer wiring

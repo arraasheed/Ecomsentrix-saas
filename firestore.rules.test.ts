@@ -20,8 +20,15 @@ interface SimulatedContext {
 
 const VALID_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 
+const BOOTSTRAPPED_ADMIN_EMAILS = ['shopnohinbalokbd@gmail.com', 'ahmedbijoybd@gmail.com'];
+
 function isBootstrappedAdmin(ctx: SimulatedContext): boolean {
-  return Boolean(ctx.auth && ctx.auth.email_verified === true && ctx.auth.email === 'ahmedbijoybd@gmail.com');
+  return Boolean(
+    ctx.auth &&
+      ctx.auth.email_verified === true &&
+      ctx.auth.email &&
+      BOOTSTRAPPED_ADMIN_EMAILS.includes(ctx.auth.email),
+  );
 }
 
 function evaluateDirtyDozen(payloadId: number): 'ALLOW' | 'PERMISSION_DENIED' {
@@ -168,8 +175,9 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen TDD', () => {
     }
   });
 
-  it('enforces email_verified == true and bootstrapped Super Admin email', () => {
+  it('enforces email_verified == true and bootstrapped Super Admin emails', () => {
     expect(rulesSource).toContain('request.auth.token.email_verified == true');
+    expect(rulesSource).toContain("request.auth.token.email == 'shopnohinbalokbd@gmail.com'");
     expect(rulesSource).toContain("request.auth.token.email == 'ahmedbijoybd@gmail.com'");
   });
 

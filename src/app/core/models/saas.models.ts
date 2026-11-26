@@ -56,8 +56,6 @@ export interface PlatformSettings {
   platformBnFontFamily?: string;
   platformEnFontUrl?: string;
   platformBnFontUrl?: string;
-  primaryColor?: string;
-  accentColor?: string;
   manualBkashNumber?: string;
   manualNagadNumber?: string;
   supportWhatsapp?: string;
