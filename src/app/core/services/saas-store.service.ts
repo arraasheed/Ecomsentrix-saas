@@ -1,0 +1,1324 @@
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { where } from 'firebase/firestore';
+import { FirebaseService, OperationType } from '../firebase/firebase.service';
+import {
+  CustomFont,
+  PlatformChangelog,
+  PlatformFeature,
+  PlatformSettings,
+  PlatformTutorial,
+  StoreCategory,
+  StoreOrder,
+  StoreProduct,
+  StoreThemeConfig,
+  SubscriptionPackage,
+  SubscriptionRequest,
+  SupportTicket,
+  Tenant,
+  ThemeBlock,
+  ThemeTemplate,
+  resolveEffectiveFeatureKeys,
+  sanitizeId,
+} from '../models/saas.models';
+import { FontEngineService, PRESET_FONTS } from './font-engine.service';
+
+export const DEFAULT_THEME_CONFIG: StoreThemeConfig = {
+  activeThemeId: 'theme_dhaka_minimal',
+  headerBlockId: 'header_minimal',
+  sliderBlockId: 'slider_split',
+  categoryBlockId: 'cat_grid_4',
+  productCardBlockId: 'card_studio',
+  footerBlockId: 'footer_clean',
+  accentColor: '#18181b',
+  heroTitle: 'Artisan Heritage Menswear & Everyday Carry',
+  heroSubtitle: 'Tailored cotton Panjabis, brushed steel timepieces, and full-grain leather essentials crafted for Dhaka & beyond.',
+  heroCtaText: 'Shop Collection',
+  heroImageUrl: '/src/assets/images/hero_ecommerce_bd_1795042505868.jpg',
+  announcementText: 'Cash on Delivery across Bangladesh · Inside Dhaka 24h Express Dispatch',
+  checkoutLanguage: 'EN',
+  searchHint: 'Search Panjabi, Leather Bag, Watch...',
+};
+
+export const DEFAULT_PLATFORM_TUTORIALS: PlatformTutorial[] = [
+  {
+    id: 'tut_getting_started',
+    title: 'Launch Your Bangladesh Storefront & Custom Domain in 5 Minutes',
+    titleBn: '৫ মিনিটে স্টোরফ্রন্ট ও কাস্টম ডোমেইন সেটআপ করার পূর্ণাঙ্গ গাইড',
+    category: 'GETTING_STARTED',
+    youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    durationLabel: '05:20',
+    summary: 'Step-by-step walkthrough: adding products with size/color variants, configuring Dhaka vs Nationwide delivery tariffs, and going live.',
+    summaryBn: 'প্রোডাক্ট ভ্যারিয়েন্ট যোগ করা, ঢাকার ভিতরে/বাইরে ডেলিভারি চার্জ সেট করা এবং স্টোর লাইভ করার সম্পূর্ণ টিউটোরিয়াল।',
+    sortOrder: 1,
+    active: true,
+  },
+  {
+    id: 'tut_fraud_shield',
+    title: 'Stop Fake COD Orders Using Live Courier Fraud Check & IP Blocker',
+    titleBn: 'লাইভ কুরিয়ার ফ্রড চেক ও IP/ডিভাইস ব্লকার দিয়ে ফেক COD অর্ডার বন্ধ করুন',
+    category: 'ORDERS_COURIER',
+    youtubeUrl: 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+    durationLabel: '06:45',
+    summary: 'Learn how to inspect Steadfast/Pathao/RedX customer history automatically at checkout, enforce delivery advance fees, and block repeat fraudsters.',
+    summaryBn: 'চেকআউটে অটো ফ্রড রেশিও যাচাই, ডেলিভারি চার্জ অগ্রিম নিয়ম এবং সন্দেহভাজন ফোন/IP/ডিভাইস ব্লক করার কার্যকর কৌশল।',
+    sortOrder: 2,
+    active: true,
+  },
+  {
+    id: 'tut_pixel_isolate',
+    title: 'Train Meta Ads on Delivered Orders Only with Pixel Isolate & CAPI',
+    titleBn: 'Meta Pixel Isolate ও CAPI দিয়ে শুধুমাত্র ডেলিভার্ড অর্ডার ট্র্যাক করুন',
+    category: 'MARKETING_PIXEL',
+    youtubeUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+    durationLabel: '07:10',
+    summary: 'Prevent fake COD orders from polluting your Facebook Pixel dataset by holding Purchase events until parcels reach Delivered status.',
+    summaryBn: 'ক্যানসেল হওয়া অর্ডার বাদ দিয়ে শুধু ডেলিভার্ড অর্ডারের ডাটা Meta CAPI-তে পাঠিয়ে অ্যাড খরচ কমানোর উপায়।',
+    sortOrder: 3,
+    active: true,
+  },
+  {
+    id: 'tut_accounts_erp',
+    title: 'Manage Suppliers, Direct Purchases & Daily Cashbook in Accounts ERP',
+    titleBn: 'সাপ্লায়ার বাকি, ডিরেক্ট ক্রয় ও দৈনিক ক্যাশবুক Accounts ERP দিয়ে ম্যানেজ করুন',
+    category: 'ACCOUNTS_ERP',
+    youtubeUrl: 'https://www.youtube.com/watch?v=ysz5S6PUM-U',
+    durationLabel: '08:15',
+    summary: 'Track bKash, Nagad, Cash & Bank wallets alongside wholesale supplier payables, stock adjustments, and real net profit.',
+    summaryBn: 'ক্যাশ/ব্যাংক/বিকাশ ওয়ালেট, সাপ্লায়ার ডিউ পেমেন্ট, ড্যামেজ স্টক এবং প্রকৃত নিট লাভের হিসাব রাখুন।',
+    sortOrder: 4,
+    active: true,
+  },
+  {
+    id: 'tut_theme_funnel',
+    title: 'Build High-Converting Bangla Landing Pages & Plug-and-Play Themes',
+    titleBn: 'এক পেজের বাংলা ল্যান্ডিং পেজ ও Plug & Play থিম কাস্টমাইজেশন',
+    category: 'THEME_BUILDER',
+    youtubeUrl: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+    durationLabel: '05:55',
+    summary: 'Combine WoodMart-style header, hero, category, and 1-tap COD cards with single-product campaign landing funnels.',
+    summaryBn: 'ড্র্যাগ ছাড়াই প্রিমিয়াম হেডার/কার্ড/ফুটার ব্লক এবং ১-পেজ ক্যাম্পেইন ল্যান্ডিং ফানেল তৈরি করুন।',
+    sortOrder: 5,
+    active: true,
+  },
+];
+
+export const DEFAULT_PLATFORM_CHANGELOGS: PlatformChangelog[] = [
+  {
+    id: 'chg_v1_1_0',
+    version: 'v1.1.0',
+    releaseDate: '20 Nov 2026',
+    title: 'Trust, Reviews & Automated Fraud Shield Suite',
+    titleBn: 'রিভিউ মডারেশন, ফ্রড IP/ডিভাইস শিল্ড ও টিউটোরিয়াল লাইব্রেরি',
+    highlights: [
+      'Customer Product Reviews & Star Ratings with Store Admin moderation & merchant replies (zero customer PII exposed publicly).',
+      'Fraud IP, Phone & Device Blocker with server-verified client fingerprint hashing and Automated Order Shield rules.',
+      'In-panel bilingual Video Tutorials Library & Release Changelog Viewer synced via OTA.',
+      'Storefront Policy Pages (/about, /return-policy, /terms, /privacy-policy), Store Blog Journal & Reusable Media Gallery.',
+    ],
+    category: 'FEATURE',
+    active: true,
+  },
+  {
+    id: 'chg_v1_0_47',
+    version: 'v1.0.47',
+    releaseDate: '18 Nov 2026',
+    title: 'A-to-Z Dashboard Analytics, Bilingual UI & Mobile Drawer Polish',
+    titleBn: 'এ-টু-জেড ড্যাশবোর্ড অ্যানালিটিক্স, বাংলা/ইংরেজি UI ও মোবাইল নেভিগেশন',
+    highlights: [
+      '24-card A-to-Z Dashboard Overview with See More / See Less toggle, Revenue Bar Chart & Category Donut Chart.',
+      'Full EN / বাংলা instant language switcher across Store Admin and Super Admin panels.',
+      'Collapsible desktop sidebar (260px <-> 76px) and 5-tab mobile footer bar with accordion drawers.',
+    ],
+    category: 'IMPROVEMENT',
+    active: true,
+  },
+  {
+    id: 'chg_v1_0_45',
+    version: 'v1.0.45',
+    releaseDate: '12 Nov 2026',
+    title: 'Accounts ERP, Campaign Landing Funnels & Marketing Pixels',
+    titleBn: 'অ্যাকাউন্টস ও সাপ্লায়ার ERP, ল্যান্ডিং ফানেল ও পিক্সেল স্ট্যাক',
+    highlights: [
+      'Double-sided Wallets & Cashbook Ledger, Suppliers Due Settlement, Direct Purchase & Inventory Valuation.',
+      'Single-product Campaign Landing Page Builder with YouTube preview & 1-page COD funnel.',
+      'Live Meta Catalog CSV feed, TikTok Pixel & GTM GA4 Data Layer integrations.',
+    ],
+    category: 'FEATURE',
+    active: true,
+  },
+];
+
+@Injectable({
+  providedIn: 'root',
+})
+export class SaasStoreService {
+  private readonly fb = inject(FirebaseService);
+  private readonly fonts = inject(FontEngineService);
+
+  readonly platformSettings = signal<PlatformSettings | null>(null);
+  readonly packages = signal<SubscriptionPackage[]>([]);
+  readonly features = signal<PlatformFeature[]>([]);
+  readonly themes = signal<ThemeTemplate[]>([]);
+  readonly blocks = signal<ThemeBlock[]>([]);
+  readonly customFonts = signal<CustomFont[]>([]);
+  readonly tutorials = signal<PlatformTutorial[]>(DEFAULT_PLATFORM_TUTORIALS);
+  readonly changelogs = signal<PlatformChangelog[]>(DEFAULT_PLATFORM_CHANGELOGS);
+  readonly myTenants = signal<Tenant[]>([]);
+  readonly allTenants = signal<Tenant[]>([]);
+  readonly activeTenant = signal<Tenant | null>(null);
+  readonly subscriptionRequests = signal<SubscriptionRequest[]>([]);
+  readonly supportTickets = signal<SupportTicket[]>([]);
+  readonly catalogLoading = signal<boolean>(true);
+  readonly seeding = signal<boolean>(false);
+
+  readonly activePackage = computed(() => {
+    const t = this.activeTenant();
+    if (!t) return undefined;
+    return this.packages().find((p) => p.id === t.packageId);
+  });
+
+  readonly effectiveFeatureKeys = computed(() => {
+    const t = this.activeTenant();
+    if (!t) return new Set<string>();
+    return resolveEffectiveFeatureKeys(t, this.activePackage());
+  });
+
+  constructor() {
+    effect(() => {
+      if (this.fb.authReady()) {
+        void this.refreshPublicCatalog();
+        const user = this.fb.currentUser();
+        if (user && user.emailVerified) {
+          void this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+        } else {
+          this.myTenants.set([]);
+          this.allTenants.set([]);
+          this.subscriptionRequests.set([]);
+          this.supportTickets.set([]);
+        }
+      }
+    });
+  }
+
+  async refreshPublicCatalog(): Promise<void> {
+    this.catalogLoading.set(true);
+    try {
+      const [settings, pkgs, feats, themeList, blockList, fontList, tutList, chgList] = await Promise.all([
+        this.fb.getDocData<PlatformSettings>('platformSettings', 'global'),
+        this.fb.listDocs<SubscriptionPackage>('packages', where('active', '==', true)),
+        this.fb.listDocs<PlatformFeature>('features', where('active', '==', true)),
+        this.fb.listDocs<ThemeTemplate>('themeTemplates', where('active', '==', true)),
+        this.fb.listDocs<ThemeBlock>('themeBlocks', where('active', '==', true)),
+        this.fb.listDocs<CustomFont>('customFonts', where('active', '==', true)),
+        this.fb.listDocs<PlatformTutorial>('tutorials', where('active', '==', true)),
+        this.fb.listDocs<PlatformChangelog>('changelogs', where('active', '==', true)),
+      ]);
+
+      if (settings) {
+        this.platformSettings.set(settings);
+        this.fonts.applyPlatformFonts(
+          settings.platformEnFontFamily,
+          settings.platformEnFontUrl,
+          settings.platformBnFontFamily,
+          settings.platformBnFontUrl,
+        );
+      }
+
+      this.packages.set([...pkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      this.features.set([...feats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      this.themes.set(themeList);
+      this.blocks.set(blockList);
+      this.customFonts.set(fontList);
+      if (tutList.length > 0) {
+        this.tutorials.set([...tutList].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+      if (chgList.length > 0) {
+        this.changelogs.set([...chgList].sort((a, b) => b.version.localeCompare(a.version)));
+      }
+    } finally {
+      this.catalogLoading.set(false);
+    }
+  }
+
+  async refreshUserContext(uid: string, isSuperAdmin: boolean): Promise<void> {
+    const owned = await this.fb.listDocs<Tenant>('tenants', where('ownerUid', '==', uid));
+    const staff = await this.fb.listDocs<Tenant>('tenants', where('staffUids', 'array-contains', uid));
+    const mergedMap = new Map<string, Tenant>();
+    for (const t of [...owned, ...staff]) {
+      mergedMap.set(t.id, t);
+    }
+    const mine = Array.from(mergedMap.values());
+    this.myTenants.set(mine);
+
+    const currentActive = this.activeTenant();
+    if (!currentActive && mine.length > 0) {
+      this.activeTenant.set(mine[0]);
+    } else if (currentActive) {
+      const refreshed = mergedMap.get(currentActive.id);
+      if (refreshed) this.activeTenant.set(refreshed);
+    }
+
+    if (isSuperAdmin) {
+      const [tenants, allReqs, allTickets, allPkgs, allFeats, allThemes, allBlocks, allTuts, allChgs] = await Promise.all([
+        this.fb.listDocs<Tenant>('tenants'),
+        this.fb.listDocs<SubscriptionRequest>('subscriptionRequests'),
+        this.fb.listDocs<SupportTicket>('supportTickets'),
+        this.fb.listDocs<SubscriptionPackage>('packages'),
+        this.fb.listDocs<PlatformFeature>('features'),
+        this.fb.listDocs<ThemeTemplate>('themeTemplates'),
+        this.fb.listDocs<ThemeBlock>('themeBlocks'),
+        this.fb.listDocs<PlatformTutorial>('tutorials'),
+        this.fb.listDocs<PlatformChangelog>('changelogs'),
+      ]);
+      this.allTenants.set(tenants);
+      this.subscriptionRequests.set(allReqs);
+      this.supportTickets.set(allTickets);
+      if (allPkgs.length) this.packages.set([...allPkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      if (allFeats.length) this.features.set([...allFeats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      if (allThemes.length) this.themes.set(allThemes);
+      if (allBlocks.length) this.blocks.set(allBlocks);
+      if (allTuts.length) this.tutorials.set([...allTuts].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      if (allChgs.length) this.changelogs.set([...allChgs].sort((a, b) => b.version.localeCompare(a.version)));
+    } else {
+      const [myReqs, myTickets] = await Promise.all([
+        this.fb.listDocs<SubscriptionRequest>('subscriptionRequests', where('requesterUid', '==', uid)),
+        this.fb.listDocs<SupportTicket>('supportTickets', where('authorUid', '==', uid)),
+      ]);
+      this.subscriptionRequests.set(myReqs);
+      this.supportTickets.set(myTickets);
+    }
+  }
+
+  selectActiveTenant(tenant: Tenant): void {
+    this.activeTenant.set(tenant);
+  }
+
+  hasFeature(featureKey: string): boolean {
+    return this.effectiveFeatureKeys().has(featureKey);
+  }
+
+  async createStore(params: {
+    storeName: string;
+    slugInput: string;
+    packageId: string;
+    ownerPhone: string;
+    seedSampleCatalog: boolean;
+  }): Promise<Tenant> {
+    const user = this.fb.currentUser();
+    if (!user || !user.emailVerified || !user.email) {
+      throw new Error('Please sign in with a verified Google account first.');
+    }
+
+    const slug = sanitizeId(params.slugInput || params.storeName);
+    if (slug.length < 2) {
+      throw new Error('Store URL slug must be at least 2 alphanumeric characters.');
+    }
+
+    // Ensure unique slug
+    const existing = await this.fb.listDocs<Tenant>('tenants', where('slug', '==', slug));
+    const uniqueSlug = existing.length ? `${slug}-${Date.now().toString().slice(-4)}` : slug;
+    const tenantId = `store_${uniqueSlug}`;
+
+    const pkg = this.packages().find((p) => p.id === params.packageId) ?? this.packages()[0];
+    const resolvedPackageId = pkg?.id ?? 'starter';
+
+    const tenantPayload: Record<string, unknown> = {
+      id: tenantId,
+      name: params.storeName.trim().slice(0, 80),
+      slug: uniqueSlug,
+      customDomain: '',
+      domainVerified: false,
+      ownerUid: user.uid,
+      staffUids: [user.uid],
+      packageId: resolvedPackageId,
+      packageName: pkg?.name ?? 'Starter',
+      subscriptionStatus: 'TRIAL',
+      subscriptionDaysLeft: 14,
+      grantedFeatures: [],
+      revokedFeatures: [],
+      unlockedThemeIds: [],
+      unlockedBlockIds: [],
+      themeConfig: {
+        ...DEFAULT_THEME_CONFIG,
+        heroTitle: `${params.storeName.trim()} — Curated Bangladesh Commerce`,
+      },
+      storeFontEn: 'Plus Jakarta Sans',
+      storeFontBn: 'Hind Siliguri',
+      currencySymbol: '৳',
+      deliveryConfig: {
+        insideDhakaCharge: 60,
+        outsideDhakaCharge: 120,
+        freeDeliveryAbove: 2500,
+        estimatedDaysInside: '24–48 Hours',
+        estimatedDaysOutside: '2–4 Days',
+      },
+      paymentMethodsPublic: {
+        codEnabled: true,
+        bkashEnabled: true,
+        nagadEnabled: true,
+        sslcommerzEnabled: false,
+        advanceDeliveryOnlyOnHighRisk: true,
+      },
+      orderSettings: {
+        autoConfirm: false,
+        duplicateGuardMinutes: 15,
+        preOrderEnabled: true,
+      },
+      productSettings: {
+        defaultLowStockThreshold: 5,
+        allowOutOfStockOrder: false,
+      },
+      invoiceSettings: {
+        prefix: uniqueSlug.toUpperCase().slice(0, 4),
+        footerNote: 'Thank you for shopping with us. 7-day easy exchange policy.',
+      },
+      chatWidgetConfig: {
+        whatsappNumber: params.ownerPhone || '01700000000',
+        messengerPageId: '',
+        externalDeskUrl: 'https://desk.ecomsentrix.com/widget',
+      },
+      pixelPublicConfig: {
+        pixelId: '',
+        isolateModeEnabled: true,
+      },
+      fraudPublicConfig: {
+        enabled: true,
+        autoCheckOnCheckout: true,
+        minSafeSuccessRate: 65,
+        blockHighRiskCod: false,
+        autoHoldBelowRate: 45,
+        duplicateCooldownMinutes: 15,
+        blockedHashes: [],
+      },
+      marketingConfig: {
+        tiktokPixelId: '',
+        tiktokTestMode: false,
+        gtmContainerId: '',
+        gtmManageMetaPixel: false,
+        facebookCatalogEnabled: true,
+        googleSiteVerification: '',
+        socialLoginGoogleEnabled: true,
+        socialLoginFacebookAppId: '',
+      },
+      active: true,
+      createdAt: this.fb.serverTime(),
+      updatedAt: this.fb.serverTime(),
+    };
+
+    await this.fb.setDocData('tenants', tenantId, tenantPayload, OperationType.CREATE);
+
+    // Owner member record
+    await this.fb.setDocData(
+      `tenants/${tenantId}/members`,
+      user.uid,
+      {
+        uid: user.uid,
+        tenantId,
+        ownerUid: user.uid,
+        displayName: (user.displayName || params.storeName).slice(0, 80),
+        email: user.email,
+        role: 'OWNER',
+        status: 'ACTIVE',
+        createdAt: this.fb.serverTime(),
+        updatedAt: this.fb.serverTime(),
+      },
+      OperationType.CREATE,
+    );
+
+    // Isolated secrets sub-doc
+    await this.fb.setDocData(
+      `tenants/${tenantId}/private`,
+      'secrets',
+      {
+        tenantId,
+        ownerUid: user.uid,
+        ownerEmail: user.email,
+        ownerPhone: params.ownerPhone || '',
+        fraudApiKey: '',
+        steadfastApiKey: '',
+        steadfastSecretKey: '',
+        pathaoClientId: '',
+        pathaoClientSecret: '',
+        bkashAppKey: '',
+        bkashAppSecret: '',
+        nagadMerchantId: '',
+        sslcommerzStoreId: '',
+        smsApiKey: '',
+        smsSenderId: '',
+        metaCapiAccessToken: '',
+        metaTestEventCode: '',
+        updatedAt: this.fb.serverTime(),
+      },
+      OperationType.CREATE,
+    );
+
+    if (params.seedSampleCatalog) {
+      await this.seedInitialStoreCatalog(tenantId, user.uid);
+    }
+
+    await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+    const created = this.myTenants().find((t) => t.id === tenantId);
+    if (created) {
+      this.activeTenant.set(created);
+      return created;
+    }
+    throw new Error('Store provisioned, reload to inspect.');
+  }
+
+  async seedInitialStoreCatalog(tenantId: string, ownerUid: string): Promise<void> {
+    const categories: Omit<StoreCategory, 'createdAt' | 'updatedAt'>[] = [
+      {
+        id: 'cat_menswear',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Artisan Menswear',
+        slug: 'artisan-menswear',
+        imageUrl: '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+        priority: 1,
+        active: true,
+      },
+      {
+        id: 'cat_watches',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Timepieces',
+        slug: 'timepieces',
+        imageUrl: '/src/assets/images/product_watch_chronograph_1795042506793.jpg',
+        priority: 2,
+        active: true,
+      },
+      {
+        id: 'cat_leather',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Leather Goods',
+        slug: 'leather-goods',
+        imageUrl: '/src/assets/images/product_leather_bag_1795042507765.jpg',
+        priority: 3,
+        active: true,
+      },
+    ];
+
+    for (const cat of categories) {
+      await this.fb.setDocData(
+        `tenants/${tenantId}/categories`,
+        cat.id,
+        { ...cat, createdAt: this.fb.serverTime(), updatedAt: this.fb.serverTime() },
+        OperationType.CREATE,
+      );
+    }
+
+    const products: Omit<StoreProduct, 'createdAt' | 'updatedAt'>[] = [
+      {
+        id: 'prod_panjabi_navy',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Dhakai Combed Cotton Panjabi — Midnight Navy',
+        slug: 'dhakai-cotton-panjabi-navy',
+        categoryId: 'cat_menswear',
+        categoryName: 'Artisan Menswear',
+        sku: 'PNJ-NVY-01',
+        regularPrice: 2650,
+        salePrice: 2150,
+        purchaseCost: 1180,
+        stockQty: 42,
+        openingStock: 42,
+        lowStockThreshold: 6,
+        desktopImage: '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+        description: '100% long-staple Egyptian cotton Panjabi with subtle tonal collar embroidery and horn buttons.',
+        tags: ['Eid Collection', 'Cotton'],
+        variants: [
+          { sku: 'PNJ-NVY-M', size: 'M (40)', color: 'Navy', price: 2150, stock: 16 },
+          { sku: 'PNJ-NVY-L', size: 'L (42)', color: 'Navy', price: 2150, stock: 18 },
+          { sku: 'PNJ-NVY-XL', size: 'XL (44)', color: 'Navy', price: 2150, stock: 8 },
+        ],
+        status: 'ACTIVE',
+      },
+      {
+        id: 'prod_watch_steel',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Kotha Minimalist Brushed-Steel Watch',
+        slug: 'kotha-brushed-steel-watch',
+        categoryId: 'cat_watches',
+        categoryName: 'Timepieces',
+        sku: 'WTC-STL-04',
+        regularPrice: 4200,
+        salePrice: 3490,
+        purchaseCost: 2050,
+        stockQty: 18,
+        openingStock: 18,
+        lowStockThreshold: 4,
+        desktopImage: '/src/assets/images/product_watch_chronograph_1795042506793.jpg',
+        description: '316L brushed stainless steel 40mm case with sapphire mineral crystal and calfskin leather strap.',
+        tags: ['Bestseller', 'Gift'],
+        variants: [
+          { sku: 'WTC-STL-BRN', size: '40mm', color: 'Espresso Strap', price: 3490, stock: 18 },
+        ],
+        status: 'ACTIVE',
+      },
+      {
+        id: 'prod_leather_bag',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Savar Full-Grain Crossbody Messenger',
+        slug: 'savar-leather-crossbody',
+        categoryId: 'cat_leather',
+        categoryName: 'Leather Goods',
+        sku: 'LTH-MSG-09',
+        regularPrice: 3800,
+        salePrice: 3250,
+        purchaseCost: 1750,
+        stockQty: 14,
+        openingStock: 14,
+        lowStockThreshold: 5,
+        desktopImage: '/src/assets/images/product_leather_bag_1795042507765.jpg',
+        description: 'Vegetable-tanned Bangladeshi full-grain leather crossbody messenger fitted with solid brass buckles.',
+        tags: ['Handcrafted', 'Leather'],
+        variants: [
+          { sku: 'LTH-MSG-ESP', size: '11-inch', color: 'Espresso', price: 3250, stock: 14 },
+        ],
+        status: 'ACTIVE',
+      },
+    ];
+
+    for (const prod of products) {
+      await this.fb.setDocData(
+        `tenants/${tenantId}/products`,
+        prod.id,
+        { ...prod, createdAt: this.fb.serverTime(), updatedAt: this.fb.serverTime() },
+        OperationType.CREATE,
+      );
+    }
+
+    // Create 2 realistic sample orders (one normal, one suspicious repeat) so Dashboard & Orders work immediately
+    const order1: Omit<StoreOrder, 'createdAt' | 'updatedAt'> = {
+      id: 'ord_1001',
+      tenantId,
+      ownerUid,
+      staffUids: [ownerUid],
+      orderNumber: 'ORD-1001',
+      customerName: 'Tanvir Ahmed',
+      customerPhone: '01711223344',
+      customerAddress: 'House 14, Road 6, Dhanmondi, Dhaka',
+      deliveryZone: 'INSIDE_DHAKA',
+      isRepeatCustomer: false,
+      previousOrderCount: 0,
+      fraudSuccessRate: 94,
+      fraudRiskLevel: 'LOW',
+      items: [
+        {
+          productId: 'prod_panjabi_navy',
+          name: 'Dhakai Combed Cotton Panjabi — Midnight Navy',
+          sku: 'PNJ-NVY-L',
+          variantLabel: 'L (42) / Navy',
+          qty: 1,
+          unitCostSnapshot: 1180,
+          unitSaleSnapshot: 2150,
+          imageUrl: '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+        },
+      ],
+      subtotalCostSnapshot: 1180,
+      subtotalSaleSnapshot: 2150,
+      deliveryCharge: 60,
+      discount: 0,
+      grandTotal: 2210,
+      paymentMethod: 'COD',
+      paymentStatus: 'UNPAID',
+      orderStatus: 'PENDING',
+      isRead: false,
+      isPreOrder: false,
+      note: 'Call before delivery after 3 PM.',
+    };
+
+    const order2: Omit<StoreOrder, 'createdAt' | 'updatedAt'> = {
+      id: 'ord_1002',
+      tenantId,
+      ownerUid,
+      staffUids: [ownerUid],
+      orderNumber: 'ORD-1002',
+      customerName: 'Nusrat Jahan',
+      customerPhone: '01819556679',
+      customerAddress: 'Agrabad Access Road, Chattogram',
+      deliveryZone: 'OUTSIDE_DHAKA',
+      isRepeatCustomer: true,
+      previousOrderCount: 3,
+      fraudSuccessRate: 52,
+      fraudRiskLevel: 'HIGH',
+      items: [
+        {
+          productId: 'prod_watch_steel',
+          name: 'Kotha Minimalist Brushed-Steel Watch',
+          sku: 'WTC-STL-BRN',
+          variantLabel: '40mm / Espresso',
+          qty: 1,
+          unitCostSnapshot: 2050,
+          unitSaleSnapshot: 3490,
+          imageUrl: '/src/assets/images/product_watch_chronograph_1795042506793.jpg',
+        },
+      ],
+      subtotalCostSnapshot: 2050,
+      subtotalSaleSnapshot: 3490,
+      deliveryCharge: 120,
+      discount: 0,
+      grandTotal: 3610,
+      paymentMethod: 'BKASH',
+      paymentStatus: 'PARTIAL_ADVANCE',
+      orderStatus: 'PENDING',
+      isRead: false,
+      isPreOrder: false,
+      note: 'Advance ৳120 collected due to high cancel ratio.',
+    };
+
+    for (const ord of [order1, order2]) {
+      await this.fb.setDocData(
+        `tenants/${tenantId}/orders`,
+        ord.id,
+        { ...ord, createdAt: this.fb.serverTime(), updatedAt: this.fb.serverTime() },
+        OperationType.CREATE,
+      );
+      await this.fb.setDocData(
+        `tenants/${tenantId}/pixelIsolateEvents`,
+        `px_${ord.id}`,
+        {
+          id: `px_${ord.id}`,
+          tenantId,
+          ownerUid,
+          staffUids: [ownerUid],
+          orderId: ord.id,
+          orderNumber: ord.orderNumber,
+          pixelId: '',
+          eventName: 'Purchase',
+          eventValue: ord.grandTotal,
+          currency: 'BDT',
+          status: 'HELD',
+          lastResponse: 'Held by Meta Pixel Isolate until Delivered status.',
+          createdAt: this.fb.serverTime(),
+          updatedAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+    }
+  }
+
+  /**
+   * Super Admin action: bootstraps initial Packages, 22 Features, 2 Themes, 16 Plug & Play Blocks,
+   * Global CMS & Fonts in Firestore.
+   */
+  async bootstrapPlatformCatalog(): Promise<void> {
+    if (!this.fb.isSuperAdmin()) {
+      throw new Error('Only Super Admin can bootstrap platform catalog.');
+    }
+    this.seeding.set(true);
+    try {
+      await this.fb.setDocData('platformSettings', 'global', {
+        id: 'global',
+        brandName: 'Ecomsentrix',
+        tagline: 'Bangladesh Multi-Tenant E-Commerce & Store Admin SaaS',
+        heroTitle: 'Launch, Protect & Scale Your Bangladesh E-Commerce Brand',
+        heroSubtitle:
+          'Stop losing money to fake COD orders and wasted ad spend. Get a 62-module Store Admin PWA, Live Courier Fraud Checker, Meta Pixel Isolate, and Plug & Play storefront themes in one platform.',
+        heroCtaText: 'Create Your Store Free',
+        adminVersion: 'v1.1.0',
+        lastUpdatedLabel: '20 Nov 2026',
+        platformEnFontId: 'en_plus_jakarta',
+        platformBnFontId: 'bn_anek_bangla',
+        platformEnFontFamily: 'Plus Jakarta Sans',
+        platformBnFontFamily: 'Anek Bangla',
+        platformEnFontUrl:
+          'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap',
+        platformBnFontUrl:
+          'https://fonts.googleapis.com/css2?family=Anek+Bangla:wght@400;500;600;700&display=swap',
+        manualBkashNumber: '01700-000111',
+        manualNagadNumber: '01800-000222',
+        supportWhatsapp: '01700000111',
+        updatedAt: this.fb.serverTime(),
+      });
+
+      const packages: Omit<SubscriptionPackage, 'createdAt' | 'updatedAt'>[] = [
+        {
+          id: 'starter',
+          name: 'Starter Store',
+          audience: 'For early-stage F-commerce & boutique sellers',
+          monthlyPriceBdt: 499,
+          yearlyPriceBdt: 4990,
+          productLimit: 100,
+          monthlyOrderLimit: 500,
+          staffLimit: 2,
+          featureKeys: [
+            'delivery_charge',
+            'order_settings',
+            'product_settings',
+            'currency_country',
+            'invoice_customizer',
+            'chat_manage',
+          ],
+          isPopular: false,
+          sortOrder: 1,
+          active: true,
+        },
+        {
+          id: 'growth',
+          name: 'Growth Commerce',
+          audience: 'For scaling D2C brands running Meta Ads & Courier',
+          monthlyPriceBdt: 1299,
+          yearlyPriceBdt: 12990,
+          productLimit: 1500,
+          monthlyOrderLimit: 5000,
+          staffLimit: 6,
+          featureKeys: [
+            'delivery_charge',
+            'order_settings',
+            'product_settings',
+            'currency_country',
+            'invoice_customizer',
+            'chat_manage',
+            'live_fraud_checker',
+            'fraud_ip_blocker',
+            'courier_sync',
+            'payment_gateways',
+            'advance_payment',
+            'sms_gateway',
+            'meta_pixel_isolate',
+            'facebook_catalog',
+            'manage_offers',
+            'product_reviews',
+            'landing_page_builder',
+            'custom_fonts',
+          ],
+          isPopular: true,
+          sortOrder: 2,
+          active: true,
+        },
+        {
+          id: 'enterprise',
+          name: 'Enterprise OS',
+          audience: 'For high-volume brands with custom domains & ERP',
+          monthlyPriceBdt: 2999,
+          yearlyPriceBdt: 29990,
+          productLimit: 25000,
+          monthlyOrderLimit: 100000,
+          staffLimit: 10,
+          featureKeys: [
+            'delivery_charge',
+            'order_settings',
+            'product_settings',
+            'currency_country',
+            'invoice_customizer',
+            'chat_manage',
+            'live_fraud_checker',
+            'fraud_ip_blocker',
+            'courier_sync',
+            'payment_gateways',
+            'advance_payment',
+            'sms_gateway',
+            'meta_pixel_isolate',
+            'facebook_catalog',
+            'manage_offers',
+            'product_reviews',
+            'landing_page_builder',
+            'custom_fonts',
+            'custom_domain',
+            'plug_play_themes',
+            'tiktok_pixel',
+            'gtm_datalayer',
+            'social_login',
+            'google_console',
+            'accounts_erp_v2',
+            'staff_management_office',
+          ],
+          isPopular: false,
+          sortOrder: 3,
+          active: true,
+        },
+      ];
+
+      for (const pkg of packages) {
+        const existingPkg = await this.fb.getDocData<SubscriptionPackage>('packages', pkg.id);
+        if (existingPkg) {
+          await this.fb.updateDocData('packages', pkg.id, {
+            ...pkg,
+            updatedAt: this.fb.serverTime(),
+          });
+        } else {
+          await this.fb.setDocData(
+            'packages',
+            pkg.id,
+            {
+              ...pkg,
+              createdAt: this.fb.serverTime(),
+              updatedAt: this.fb.serverTime(),
+            },
+            OperationType.CREATE,
+          );
+        }
+      }
+
+      const features: Omit<PlatformFeature, 'updatedAt'>[] = [
+        {
+          key: 'delivery_charge',
+          name: 'Delivery Charge',
+          category: 'LOGISTICS',
+          description: 'Inside/Outside Dhaka zones, free shipping threshold & zone rules.',
+          icon: 'local_shipping',
+          routePath: '/admin/settings/delivery-charge',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Configure flat or conditional inside/outside Dhaka shipping tariffs.',
+          sortOrder: 1,
+          active: true,
+        },
+        {
+          key: 'advance_payment',
+          name: 'Advance Payment',
+          category: 'PAYMENTS',
+          description: 'Require partial bKash/Nagad delivery advance on high-risk orders.',
+          icon: 'payments',
+          routePath: '/admin/settings/advance-payment',
+          addonPriceBdt: 250,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Eliminate fake COD cancellations by auto-requiring delivery fee upfront for risky numbers.',
+          sortOrder: 2,
+          active: true,
+        },
+        {
+          key: 'sms_gateway',
+          name: 'SMS Gateway',
+          category: 'MARKETING_PIXEL',
+          description: 'Order confirmation & courier tracking SMS via Greenweb / ElitBuzz.',
+          icon: 'sms',
+          routePath: '/admin/settings/sms',
+          addonPriceBdt: 199,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Send branded Bangla/English order SMS notifications automatically.',
+          sortOrder: 3,
+          active: true,
+        },
+        {
+          key: 'courier_sync',
+          name: 'Courier Integration',
+          category: 'LOGISTICS',
+          description: '1-click Steadfast, Pathao & RedX parcel booking and live status sync.',
+          icon: 'inventory_2',
+          routePath: '/admin/settings/courier',
+          addonPriceBdt: 350,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Book consignments directly from Order List and sync Delivered/Return statuses.',
+          sortOrder: 4,
+          active: true,
+        },
+        {
+          key: 'live_fraud_checker',
+          name: 'Live Fraud Check API',
+          category: 'FRAUD_SECURITY',
+          description: 'Instant BD courier parcel success rate check on 11-digit checkout & Orders.',
+          icon: 'verified_user',
+          routePath: '/admin/settings/fraud-check',
+          addonPriceBdt: 399,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Inspect Steadfast/Pathao/RedX delivery vs cancellation history before calling customers.',
+          sortOrder: 5,
+          active: true,
+        },
+        {
+          key: 'payment_gateways',
+          name: 'Payment Methods',
+          category: 'PAYMENTS',
+          description: 'bKash Merchant, Nagad, SSLCommerz & Cash on Delivery checkout rules.',
+          icon: 'account_balance_wallet',
+          routePath: '/admin/settings/payment-methods',
+          addonPriceBdt: 299,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Accept digital payments securely alongside Cash on Delivery.',
+          sortOrder: 6,
+          active: true,
+        },
+        {
+          key: 'meta_pixel_isolate',
+          name: 'Meta Pixel Isolate & CAPI',
+          category: 'MARKETING_PIXEL',
+          description: 'Hold Purchase events in queue and fire CAPI only on Delivered orders.',
+          icon: 'track_changes',
+          routePath: '/admin/settings/facebook-pixel',
+          addonPriceBdt: 499,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Train Meta Ads solely on real delivered buyers instead of cancelled COD leads.',
+          sortOrder: 7,
+          active: true,
+        },
+        {
+          key: 'custom_domain',
+          name: 'Custom Domain',
+          category: 'CORE_OPERATIONS',
+          description: 'Connect yourbrand.com with CNAME verification & automated SSL.',
+          icon: 'language',
+          routePath: '/admin/settings/add-custom-domain',
+          addonPriceBdt: 299,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Serve your storefront on your own root or www domain.',
+          sortOrder: 8,
+          active: true,
+        },
+        {
+          key: 'plug_play_themes',
+          name: 'Plug & Play Theme Studio',
+          category: 'DESIGN_BRANDING',
+          description: 'WoodMart-style Header, Slider, Category, Card & Footer block composer.',
+          icon: 'dashboard_customize',
+          routePath: '/admin/customization/theme-view',
+          addonPriceBdt: 450,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Mix and match storefront section blocks with live preview before unlocking.',
+          sortOrder: 9,
+          active: true,
+        },
+        {
+          key: 'custom_fonts',
+          name: 'Custom Bangla & EN Fonts',
+          category: 'DESIGN_BRANDING',
+          description: 'Use Li Ador Noirrit, Anek Bangla, Hind Siliguri or custom .woff2 fonts.',
+          icon: 'font_download',
+          routePath: '/admin/customization/theme-view',
+          addonPriceBdt: 199,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Render authentic Bengali typography across your storefront and checkout.',
+          sortOrder: 10,
+          active: true,
+        },
+        {
+          key: 'chat_manage',
+          name: 'Live Chat & External Desk',
+          category: 'CORE_OPERATIONS',
+          description: 'WhatsApp widget, Messenger & external chat portal integration.',
+          icon: 'support_agent',
+          routePath: '/admin/settings/chat-manage',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Connect WhatsApp floating support and your standalone Chat Desk app.',
+          sortOrder: 11,
+          active: true,
+        },
+        {
+          key: 'currency_country',
+          name: 'Shop Currency & Country',
+          category: 'CORE_OPERATIONS',
+          description: 'BDT (৳) formatting, country defaults & bilingual checkout switcher.',
+          icon: 'paid',
+          routePath: '/admin/settings/currency',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Configure currency symbol placement and default regional settings.',
+          sortOrder: 12,
+          active: true,
+        },
+        {
+          key: 'order_settings',
+          name: 'Order & Duplicate Guard',
+          category: 'CORE_OPERATIONS',
+          description: 'Auto-confirm rules, Pre-Order toggle & duplicate phone cooldown.',
+          icon: 'receipt_long',
+          routePath: '/admin/settings/order-setting',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Prevent duplicate taps within 15 minutes and manage pre-orders.',
+          sortOrder: 13,
+          active: true,
+        },
+        {
+          key: 'product_settings',
+          name: 'Product & Stock Rules',
+          category: 'CORE_OPERATIONS',
+          description: 'Low-stock thresholds, SKU patterns & out-of-stock order behavior.',
+          icon: 'tune',
+          routePath: '/admin/settings/product-setting',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Standardize stock alert thresholds across your entire catalog.',
+          sortOrder: 14,
+          active: true,
+        },
+        {
+          key: 'invoice_customizer',
+          name: 'Invoice & Label Studio',
+          category: 'CORE_OPERATIONS',
+          description: 'Custom invoice prefix, thermal print footer & courier sticker layout.',
+          icon: 'print',
+          routePath: '/admin/settings/invoice-setting',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Customize A4/POS thermal invoices and courier labels.',
+          sortOrder: 15,
+          active: true,
+        },
+        {
+          key: 'facebook_catalog',
+          name: 'Facebook Catalog Feed',
+          category: 'MARKETING_PIXEL',
+          description: 'Dynamic product XML/CSV feed for Meta Advantage+ Shopping campaigns.',
+          icon: 'rss_feed',
+          routePath: '/admin/settings/facebook-catalog',
+          addonPriceBdt: 199,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Auto-sync product pricing & stock directly with Meta Commerce Manager.',
+          sortOrder: 16,
+          active: true,
+        },
+        {
+          key: 'tiktok_pixel',
+          name: 'TikTok Pixel & Events',
+          category: 'MARKETING_PIXEL',
+          description: 'TikTok Pixel ID & ViewContent/Purchase event tracking.',
+          icon: 'movie',
+          routePath: '/admin/settings/tiktok-pixel',
+          addonPriceBdt: 199,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Track TikTok ad conversions directly from your storefront checkout.',
+          sortOrder: 17,
+          active: true,
+        },
+        {
+          key: 'gtm_datalayer',
+          name: 'GTM & GA4 Data Layer',
+          category: 'MARKETING_PIXEL',
+          description: 'Server-friendly Google Tag Manager container & GA4 e-commerce events.',
+          icon: 'analytics',
+          routePath: '/admin/settings/google-tag-manager',
+          addonPriceBdt: 149,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Push clean purchase, add_to_cart, and begin_checkout events to GTM.',
+          sortOrder: 18,
+          active: true,
+        },
+        {
+          key: 'manage_offers',
+          name: 'Coupons & Flash Offers',
+          category: 'MARKETING_PIXEL',
+          description: 'Storewide promo codes, bundle discounts & countdown campaigns.',
+          icon: 'local_offer',
+          routePath: '/admin/settings/manage-offer',
+          addonPriceBdt: 149,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Run Eid/Pohela Boishakh promo codes and cart thresholds.',
+          sortOrder: 19,
+          active: true,
+        },
+        {
+          key: 'social_login',
+          name: 'Customer Social Login',
+          category: 'CORE_OPERATIONS',
+          description: '1-tap Google & Facebook buyer login for repeat storefront checkouts.',
+          icon: 'login',
+          routePath: '/admin/settings/social-login',
+          addonPriceBdt: 149,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Speed up repeat purchases with OAuth sign-in on your storefront.',
+          sortOrder: 20,
+          active: true,
+        },
+        {
+          key: 'google_console',
+          name: 'Google Search Console',
+          category: 'MARKETING_PIXEL',
+          description: 'Instant meta verification tag & XML sitemap indexing.',
+          icon: 'travel_explore',
+          routePath: '/admin/settings/google-console',
+          addonPriceBdt: 0,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Verify domain ownership with Google Search Console in seconds.',
+          sortOrder: 21,
+          active: true,
+        },
+        {
+          key: 'accounts_erp_v2',
+          name: 'Accounts, Suppliers & Inventory ERP',
+          category: 'ACCOUNTS_ERP',
+          description: 'Cash/Bank/bKash wallets, suppliers due, direct purchase, stock adjustment, damage & P&L ledger.',
+          icon: 'account_balance',
+          routePath: '/admin/accounts/ledger',
+          addonPriceBdt: 599,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Full double-sided accounts ledger, supplier payables, direct purchase & asset valuation.',
+          sortOrder: 22,
+          active: true,
+        },
+        {
+          key: 'staff_management_office',
+          name: 'Agent Attendance & Office Management',
+          category: 'CORE_OPERATIONS',
+          description: 'Separate Agent App for daily check-in/out hours, live multi-store stock lookup & 5-day follow-up reminders.',
+          icon: 'badge',
+          routePath: '/admin/staff/office-management',
+          addonPriceBdt: 499,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Track telesales agent office hours, call logs, live stock queries & future order reminders.',
+          sortOrder: 23,
+          active: true,
+        },
+        {
+          key: 'landing_page_builder',
+          name: 'Landing Page Builder',
+          category: 'MARKETING_PIXEL',
+          description: 'Single-product campaign landing pages with YouTube video, benefits & direct 1-page COD checkout.',
+          icon: 'web',
+          routePath: '/admin/landing-pages',
+          addonPriceBdt: 399,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Launch high-converting Bangla/English offer landing pages per product slug.',
+          sortOrder: 24,
+          active: true,
+        },
+        {
+          key: 'product_reviews',
+          name: 'Customer Reviews & Ratings',
+          category: 'MARKETING_PIXEL',
+          description: 'Storefront star ratings, customer review submission & Store Admin moderation queue with replies.',
+          icon: 'reviews',
+          routePath: '/admin/content/reviews',
+          addonPriceBdt: 199,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Showcase verified customer star ratings & moderate merchant replies.',
+          sortOrder: 25,
+          active: true,
+        },
+        {
+          key: 'fraud_ip_blocker',
+          name: 'Fraud IP, Device & Order Shield',
+          category: 'FRAUD_SECURITY',
+          description: 'Block abusive phone numbers, IP hashes & browser devices with automated COD risk hold rules.',
+          icon: 'gpp_bad',
+          routePath: '/admin/fraud-shield',
+          addonPriceBdt: 299,
+          billingCycle: 'MONTHLY',
+          previewSummary: 'Stop repeat fake buyers via deterministic IP/device hashing and automated shield rules.',
+          sortOrder: 26,
+          active: true,
+        },
+      ];
+
+      for (const f of features) {
+        await this.fb.setDocData('features', f.key, {
+          ...f,
+          updatedAt: this.fb.serverTime(),
+        });
+      }
+
+      // 16 Plug & Play Storefront Blocks (3-4 variants per slot)
+      const blocks: Omit<ThemeBlock, 'updatedAt'>[] = [
+        // Headers (3)
+        { id: 'header_minimal', slot: 'HEADER', variantKey: 'minimal', name: 'Clean 3-Zone Header', description: 'Wordmark + category nav + cart trigger', tier: 'FREE', unlockPriceBdt: 0, active: true },
+        { id: 'header_centered', slot: 'HEADER', variantKey: 'centered', name: 'Centered Luxury Header', description: 'Top announcement bar + centered brand mark', tier: 'PACKAGE', unlockPriceBdt: 300, active: true },
+        { id: 'header_search_bar', slot: 'HEADER', variantKey: 'search_bar', name: 'Marketplace Search Header', description: 'Prominent live search input + category bar', tier: 'PREMIUM', unlockPriceBdt: 499, active: true },
+        // Sliders (3)
+        { id: 'slider_split', slot: 'SLIDER', variantKey: 'split', name: 'Editorial Split Banner', description: 'Balanced 2-column headline + studio photography', tier: 'FREE', unlockPriceBdt: 0, active: true },
+        { id: 'slider_full_bleed', slot: 'SLIDER', variantKey: 'full_bleed', name: 'Full-Width Lookbook Hero', description: 'Full-width photographic hero with contrast scrim', tier: 'PACKAGE', unlockPriceBdt: 350, active: true },
+        { id: 'slider_compact_promo', slot: 'SLIDER', variantKey: 'compact_promo', name: 'Catalog Strip + Promo Hero', description: 'High-velocity promo banner tailored for Eid sales', tier: 'PREMIUM', unlockPriceBdt: 450, active: true },
+        // Categories (3)
+        { id: 'cat_grid_4', slot: 'CATEGORY', variantKey: 'grid_4', name: '4-Column Editorial Grid', description: 'Clean square category tiles with item counts', tier: 'FREE', unlockPriceBdt: 0, active: true },
+        { id: 'cat_horizontal_strip', slot: 'CATEGORY', variantKey: 'strip', name: 'Thumb-Scroll Category Strip', description: 'Mobile-first horizontal category strip', tier: 'PACKAGE', unlockPriceBdt: 250, active: true },
+        { id: 'cat_bento_featured', slot: 'CATEGORY', variantKey: 'bento', name: 'Asymmetric Bento Showcase', description: 'Highlight flagship collection alongside secondary categories', tier: 'PREMIUM', unlockPriceBdt: 450, active: true },
+        // Product Cards (4)
+        { id: 'card_studio', slot: 'PRODUCT_CARD', variantKey: 'studio', name: 'Minimal Studio Card', description: '1:1 studio image + title + ৳ price + Quick Order', tier: 'FREE', unlockPriceBdt: 0, active: true },
+        { id: 'card_quick_cod', slot: 'PRODUCT_CARD', variantKey: 'quick_cod', name: 'Fast COD Dual-Action Card', description: 'Add to Cart + Direct 1-Tap Order Now CTA', tier: 'PACKAGE', unlockPriceBdt: 350, active: true },
+        { id: 'card_swatches', slot: 'PRODUCT_CARD', variantKey: 'swatches', name: 'Variant Swatch Card', description: 'Inline size/color selector on catalog grid', tier: 'PREMIUM', unlockPriceBdt: 499, active: true },
+        { id: 'card_compact_dense', slot: 'PRODUCT_CARD', variantKey: 'compact', name: 'High-Density Grid Card', description: 'Fits 4-across desktop & 2-across mobile with discount %', tier: 'FREE', unlockPriceBdt: 0, active: true },
+        // Footers (3)
+        { id: 'footer_clean', slot: 'FOOTER', variantKey: 'clean', name: 'Minimalist Store Footer', description: 'Store policies, hotline & clean copyright', tier: 'FREE', unlockPriceBdt: 0, active: true },
+        { id: 'footer_4col', slot: 'FOOTER', variantKey: 'columns_4', name: '4-Column Merchant Footer', description: 'Collections, Courier Partners, Support & Address', tier: 'PACKAGE', unlockPriceBdt: 250, active: true },
+        { id: 'footer_newsletter', slot: 'FOOTER', variantKey: 'trust_bar', name: 'Trust-Badge & Desk Footer', description: 'bKash/Nagad/Steadfast verification strip + WhatsApp desk', tier: 'PREMIUM', unlockPriceBdt: 399, active: true },
+      ];
+
+      for (const b of blocks) {
+        await this.fb.setDocData('themeBlocks', b.id, {
+          ...b,
+          updatedAt: this.fb.serverTime(),
+        });
+      }
+
+      // 2 Ready-Made Themes
+      const themes: Omit<ThemeTemplate, 'updatedAt'>[] = [
+        {
+          id: 'theme_dhaka_minimal',
+          name: 'Dhaka Minimal Editorial',
+          description: 'Crisp travertine & zinc aesthetic built for fashion, Panjabi, and leather brands.',
+          tier: 'FREE',
+          unlockPriceBdt: 0,
+          headerBlockId: 'header_minimal',
+          sliderBlockId: 'slider_split',
+          categoryBlockId: 'cat_grid_4',
+          productCardBlockId: 'card_studio',
+          footerBlockId: 'footer_clean',
+          accentColor: '#18181b',
+          active: true,
+        },
+        {
+          id: 'theme_boutique_luxe',
+          name: 'Boutique Express COD',
+          description: 'High-conversion BD F-commerce layout with Direct 1-Tap Order cards & trust footer.',
+          tier: 'PREMIUM',
+          unlockPriceBdt: 999,
+          headerBlockId: 'header_search_bar',
+          sliderBlockId: 'slider_full_bleed',
+          categoryBlockId: 'cat_bento_featured',
+          productCardBlockId: 'card_quick_cod',
+          footerBlockId: 'footer_newsletter',
+          accentColor: '#059669',
+          active: true,
+        },
+      ];
+
+      for (const t of themes) {
+        await this.fb.setDocData('themeTemplates', t.id, {
+          ...t,
+          updatedAt: this.fb.serverTime(),
+        });
+      }
+
+      for (const font of PRESET_FONTS) {
+        const existingFont = await this.fb.getDocData<CustomFont>('customFonts', font.id);
+        if (existingFont) {
+          await this.fb.updateDocData('customFonts', font.id, {
+            ...font,
+          });
+        } else {
+          await this.fb.setDocData(
+            'customFonts',
+            font.id,
+            {
+              ...font,
+              createdAt: this.fb.serverTime(),
+            },
+            OperationType.CREATE,
+          );
+        }
+      }
+
+      for (const tut of DEFAULT_PLATFORM_TUTORIALS) {
+        await this.fb.setDocData('tutorials', tut.id, {
+          ...tut,
+          updatedAt: this.fb.serverTime(),
+        });
+      }
+
+      for (const chg of DEFAULT_PLATFORM_CHANGELOGS) {
+        await this.fb.setDocData('changelogs', chg.id, {
+          ...chg,
+          updatedAt: this.fb.serverTime(),
+        });
+      }
+
+      await this.refreshPublicCatalog();
+      const u = this.fb.currentUser();
+      if (u) {
+        await this.refreshUserContext(u.uid, true);
+      }
+    } finally {
+      this.seeding.set(false);
+    }
+  }
+}

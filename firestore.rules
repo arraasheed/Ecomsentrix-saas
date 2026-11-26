@@ -1,0 +1,1673 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: REUSABLE GLOBAL HELPERS
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 64 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'ahmedbijoybd@gmail.com';
+    }
+
+    // Only use exists()/get() in single-doc operations, NEVER inside allow list
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function tenantDoc(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)).data;
+    }
+
+    function isTenantOwner(tenantId) {
+      return isVerified() && exists(/databases/$(database)/documents/tenants/$(tenantId)) && tenantDoc(tenantId).ownerUid == request.auth.uid;
+    }
+
+    function isTenantStaff(tenantId) {
+      return isTenantOwner(tenantId) || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == 'ACTIVE'
+      );
+    }
+
+    function isStaffListed(data) {
+      return isVerified() && (
+        data.ownerUid == request.auth.uid ||
+        (data.staffUids is list && data.staffUids.size() <= 10 && request.auth.uid in data.staffUids)
+      );
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (Pillar 2: Strict Keys, Types, Size & Timestamps)
+    // =========================================================================
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role == 'SUPER_ADMIN' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['id', 'brandName', 'heroTitle', 'adminVersion', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'brandName', 'tagline', 'heroTitle', 'heroSubtitle', 'heroCtaText',
+          'adminVersion', 'lastUpdatedLabel', 'platformEnFontId', 'platformBnFontId',
+          'platformEnFontFamily', 'platformBnFontFamily', 'platformEnFontUrl', 'platformBnFontUrl',
+          'manualBkashNumber', 'manualNagadNumber', 'supportWhatsapp', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 180)) &&
+        data.heroTitle is string && data.heroTitle.size() >= 1 && data.heroTitle.size() <= 160 &&
+        (!('heroSubtitle' in data) || (data.heroSubtitle is string && data.heroSubtitle.size() <= 360)) &&
+        (!('heroCtaText' in data) || (data.heroCtaText is string && data.heroCtaText.size() <= 48)) &&
+        data.adminVersion is string && data.adminVersion.size() >= 1 && data.adminVersion.size() <= 24 &&
+        (!('lastUpdatedLabel' in data) || (data.lastUpdatedLabel is string && data.lastUpdatedLabel.size() <= 32)) &&
+        (!('platformEnFontId' in data) || (data.platformEnFontId is string && data.platformEnFontId.size() <= 64)) &&
+        (!('platformBnFontId' in data) || (data.platformBnFontId is string && data.platformBnFontId.size() <= 64)) &&
+        (!('platformEnFontFamily' in data) || (data.platformEnFontFamily is string && data.platformEnFontFamily.size() <= 120)) &&
+        (!('platformBnFontFamily' in data) || (data.platformBnFontFamily is string && data.platformBnFontFamily.size() <= 120)) &&
+        (!('platformEnFontUrl' in data) || (data.platformEnFontUrl is string && data.platformEnFontUrl.size() <= 320)) &&
+        (!('platformBnFontUrl' in data) || (data.platformBnFontUrl is string && data.platformBnFontUrl.size() <= 320)) &&
+        (!('manualBkashNumber' in data) || (data.manualBkashNumber is string && data.manualBkashNumber.size() <= 32)) &&
+        (!('manualNagadNumber' in data) || (data.manualNagadNumber is string && data.manualNagadNumber.size() <= 32)) &&
+        (!('supportWhatsapp' in data) || (data.supportWhatsapp is string && data.supportWhatsapp.size() <= 32)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPackage(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'monthlyPriceBdt', 'yearlyPriceBdt',
+          'productLimit', 'monthlyOrderLimit', 'staffLimit',
+          'featureKeys', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'audience', 'monthlyPriceBdt', 'yearlyPriceBdt',
+          'productLimit', 'monthlyOrderLimit', 'staffLimit',
+          'featureKeys', 'isPopular', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('audience' in data) || (data.audience is string && data.audience.size() <= 120)) &&
+        data.monthlyPriceBdt is number && data.monthlyPriceBdt >= 0 &&
+        data.yearlyPriceBdt is number && data.yearlyPriceBdt >= 0 &&
+        data.productLimit is number && data.productLimit >= 1 &&
+        data.monthlyOrderLimit is number && data.monthlyOrderLimit >= 1 &&
+        data.staffLimit is number && data.staffLimit >= 1 &&
+        isBoundedStringList(data.featureKeys, 50) &&
+        (!('isPopular' in data) || data.isPopular is bool) &&
+        (!('sortOrder' in data) || data.sortOrder is number) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeature(data) {
+      return data.keys().hasAll([
+          'key', 'name', 'category', 'description', 'icon', 'routePath',
+          'addonPriceBdt', 'billingCycle', 'active', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'key', 'name', 'category', 'description', 'icon', 'routePath',
+          'addonPriceBdt', 'billingCycle', 'previewSummary', 'sortOrder', 'active', 'updatedAt'
+        ]) &&
+        isValidId(data.key) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category in ['CORE_OPERATIONS', 'LOGISTICS', 'PAYMENTS', 'MARKETING_PIXEL', 'FRAUD_SECURITY', 'DESIGN_BRANDING', 'ACCOUNTS_ERP'] &&
+        data.description is string && data.description.size() <= 240 &&
+        data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 48 &&
+        data.routePath is string && data.routePath.size() >= 1 && data.routePath.size() <= 120 &&
+        data.addonPriceBdt is number && data.addonPriceBdt >= 0 &&
+        data.billingCycle in ['MONTHLY', 'ONE_TIME'] &&
+        (!('previewSummary' in data) || (data.previewSummary is string && data.previewSummary.size() <= 360)) &&
+        (!('sortOrder' in data) || data.sortOrder is number) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomFont(data) {
+      return data.keys().hasAll(['id', 'scope', 'language', 'familyName', 'sourceType', 'fontUrl', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'scope', 'tenantId', 'ownerUid', 'language', 'familyName', 'sourceType', 'fontUrl', 'active', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.scope in ['PLATFORM', 'STORE'] &&
+        (!('tenantId' in data) || (data.tenantId is string && data.tenantId.size() <= 128)) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
+        data.language in ['EN', 'BN'] &&
+        data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 100 &&
+        data.sourceType in ['GOOGLE', 'WOFF2_URL'] &&
+        data.fontUrl is string && data.fontUrl.size() >= 1 && data.fontUrl.size() <= 400 &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidThemeTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'tier', 'unlockPriceBdt', 'headerBlockId',
+          'sliderBlockId', 'categoryBlockId', 'productCardBlockId', 'footerBlockId', 'active', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'description', 'tier', 'unlockPriceBdt', 'headerBlockId',
+          'sliderBlockId', 'categoryBlockId', 'productCardBlockId', 'footerBlockId', 'accentColor', 'active', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+        data.tier in ['FREE', 'PACKAGE', 'PREMIUM'] &&
+        data.unlockPriceBdt is number && data.unlockPriceBdt >= 0 &&
+        data.headerBlockId is string && data.headerBlockId.size() <= 64 &&
+        data.sliderBlockId is string && data.sliderBlockId.size() <= 64 &&
+        data.categoryBlockId is string && data.categoryBlockId.size() <= 64 &&
+        data.productCardBlockId is string && data.productCardBlockId.size() <= 64 &&
+        data.footerBlockId is string && data.footerBlockId.size() <= 64 &&
+        (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 24)) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidThemeBlock(data) {
+      return data.keys().hasAll(['id', 'slot', 'variantKey', 'name', 'tier', 'unlockPriceBdt', 'active', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'slot', 'variantKey', 'name', 'description', 'tier', 'unlockPriceBdt', 'active', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.slot in ['HEADER', 'SLIDER', 'CATEGORY', 'PRODUCT_CARD', 'FOOTER'] &&
+        data.variantKey is string && data.variantKey.size() >= 1 && data.variantKey.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        data.tier in ['FREE', 'PACKAGE', 'PREMIUM'] &&
+        data.unlockPriceBdt is number && data.unlockPriceBdt >= 0 &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'slug', 'ownerUid', 'staffUids', 'packageId',
+          'subscriptionStatus', 'grantedFeatures', 'revokedFeatures', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'slug', 'customDomain', 'domainVerified', 'ownerUid', 'staffUids',
+          'packageId', 'packageName', 'subscriptionStatus', 'subscriptionDaysLeft',
+          'grantedFeatures', 'revokedFeatures', 'unlockedThemeIds', 'unlockedBlockIds',
+          'themeConfig', 'storeFontEn', 'storeFontBn', 'currencySymbol',
+          'deliveryConfig', 'paymentMethodsPublic', 'orderSettings', 'productSettings',
+          'invoiceSettings', 'chatWidgetConfig', 'pixelPublicConfig', 'fraudPublicConfig',
+          'marketingConfig', 'policyPages', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        isValidSlug(data.slug) &&
+        (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 128)) &&
+        (!('domainVerified' in data) || data.domainVerified is bool) &&
+        isValidId(data.ownerUid) &&
+        isBoundedStringList(data.staffUids, 10) &&
+        isValidId(data.packageId) &&
+        (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 80)) &&
+        data.subscriptionStatus in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED'] &&
+        (!('subscriptionDaysLeft' in data) || data.subscriptionDaysLeft is number) &&
+        isBoundedStringList(data.grantedFeatures, 30) &&
+        isBoundedStringList(data.revokedFeatures, 30) &&
+        (!('unlockedThemeIds' in data) || isBoundedStringList(data.unlockedThemeIds, 30)) &&
+        (!('unlockedBlockIds' in data) || isBoundedStringList(data.unlockedBlockIds, 50)) &&
+        (!('themeConfig' in data) || data.themeConfig is map) &&
+        (!('storeFontEn' in data) || (data.storeFontEn is string && data.storeFontEn.size() <= 120)) &&
+        (!('storeFontBn' in data) || (data.storeFontBn is string && data.storeFontBn.size() <= 120)) &&
+        (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() <= 8)) &&
+        (!('deliveryConfig' in data) || data.deliveryConfig is map) &&
+        (!('paymentMethodsPublic' in data) || data.paymentMethodsPublic is map) &&
+        (!('orderSettings' in data) || data.orderSettings is map) &&
+        (!('productSettings' in data) || data.productSettings is map) &&
+        (!('invoiceSettings' in data) || data.invoiceSettings is map) &&
+        (!('chatWidgetConfig' in data) || data.chatWidgetConfig is map) &&
+        (!('pixelPublicConfig' in data) || data.pixelPublicConfig is map) &&
+        (!('fraudPublicConfig' in data) || data.fraudPublicConfig is map) &&
+        (!('marketingConfig' in data) || data.marketingConfig is map) &&
+        (!('policyPages' in data) || data.policyPages is map) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantSecrets(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'ownerEmail', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'tenantId', 'ownerUid', 'ownerEmail', 'ownerPhone', 'fraudApiKey',
+          'steadfastApiKey', 'steadfastSecretKey', 'pathaoClientId', 'pathaoClientSecret',
+          'bkashAppKey', 'bkashAppSecret', 'nagadMerchantId', 'sslcommerzStoreId',
+          'smsApiKey', 'smsSenderId', 'metaCapiAccessToken', 'metaTestEventCode', 'tiktokAccessToken', 'updatedAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
+        (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 24)) &&
+        (!('fraudApiKey' in data) || (data.fraudApiKey is string && data.fraudApiKey.size() <= 256)) &&
+        (!('steadfastApiKey' in data) || (data.steadfastApiKey is string && data.steadfastApiKey.size() <= 256)) &&
+        (!('steadfastSecretKey' in data) || (data.steadfastSecretKey is string && data.steadfastSecretKey.size() <= 256)) &&
+        (!('pathaoClientId' in data) || (data.pathaoClientId is string && data.pathaoClientId.size() <= 160)) &&
+        (!('pathaoClientSecret' in data) || (data.pathaoClientSecret is string && data.pathaoClientSecret.size() <= 256)) &&
+        (!('bkashAppKey' in data) || (data.bkashAppKey is string && data.bkashAppKey.size() <= 256)) &&
+        (!('bkashAppSecret' in data) || (data.bkashAppSecret is string && data.bkashAppSecret.size() <= 256)) &&
+        (!('nagadMerchantId' in data) || (data.nagadMerchantId is string && data.nagadMerchantId.size() <= 160)) &&
+        (!('sslcommerzStoreId' in data) || (data.sslcommerzStoreId is string && data.sslcommerzStoreId.size() <= 160)) &&
+        (!('smsApiKey' in data) || (data.smsApiKey is string && data.smsApiKey.size() <= 256)) &&
+        (!('smsSenderId' in data) || (data.smsSenderId is string && data.smsSenderId.size() <= 64)) &&
+        (!('metaCapiAccessToken' in data) || (data.metaCapiAccessToken is string && data.metaCapiAccessToken.size() <= 512)) &&
+        (!('metaTestEventCode' in data) || (data.metaTestEventCode is string && data.metaTestEventCode.size() <= 64)) &&
+        (!('tiktokAccessToken' in data) || (data.tiktokAccessToken is string && data.tiktokAccessToken.size() <= 512)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantMember(data, tenantId) {
+      return data.keys().hasAll(['uid', 'tenantId', 'ownerUid', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'tenantId', 'ownerUid', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role in ['OWNER', 'MANAGER', 'ORDER_HANDLER', 'ACCOUNTANT'] &&
+        data.status in ['ACTIVE', 'INVITED', 'DISABLED'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'name', 'slug', 'priority', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'tenantId', 'ownerUid', 'staffUids', 'name', 'slug', 'imageUrl', 'priority', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400)) &&
+        data.priority is number &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'name', 'slug',
+          'regularPrice', 'salePrice', 'purchaseCost', 'stockQty',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'name', 'slug',
+          'categoryId', 'categoryName', 'sku', 'regularPrice', 'salePrice',
+          'purchaseCost', 'stockQty', 'openingStock', 'lowStockThreshold',
+          'desktopImage', 'description', 'tags', 'variants', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 140 &&
+        (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 128)) &&
+        (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80)) &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 64)) &&
+        data.regularPrice is number && data.regularPrice >= 0 &&
+        data.salePrice is number && data.salePrice >= 0 &&
+        data.purchaseCost is number && data.purchaseCost >= 0 &&
+        data.stockQty is number && data.stockQty >= 0 &&
+        (!('openingStock' in data) || (data.openingStock is number && data.openingStock >= 0)) &&
+        (!('lowStockThreshold' in data) || (data.lowStockThreshold is number && data.lowStockThreshold >= 0)) &&
+        (!('desktopImage' in data) || (data.desktopImage is string && data.desktopImage.size() <= 400)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+        (!('tags' in data) || isBoundedStringList(data.tags, 10)) &&
+        (!('variants' in data) || isBoundedMapList(data.variants, 30)) &&
+        data.status in ['ACTIVE', 'DRAFT', 'INACTIVE'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'name', 'phone', 'totalOrders', 'totalSpentBdt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'name', 'phone',
+          'address', 'totalOrders', 'deliveredOrders', 'cancelledOrders',
+          'totalSpentBdt', 'fraudSuccessRate', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        data.totalOrders is number && data.totalOrders >= 0 &&
+        (!('deliveredOrders' in data) || (data.deliveredOrders is number && data.deliveredOrders >= 0)) &&
+        (!('cancelledOrders' in data) || (data.cancelledOrders is number && data.cancelledOrders >= 0)) &&
+        data.totalSpentBdt is number && data.totalSpentBdt >= 0 &&
+        (!('fraudSuccessRate' in data) || (data.fraudSuccessRate is number && data.fraudSuccessRate >= 0 && data.fraudSuccessRate <= 100)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'orderNumber', 'customerName',
+          'customerPhone', 'customerAddress', 'items', 'subtotalCostSnapshot',
+          'subtotalSaleSnapshot', 'deliveryCharge', 'grandTotal', 'paymentMethod',
+          'paymentStatus', 'orderStatus', 'isRead', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'orderNumber', 'customerName',
+          'customerPhone', 'customerAddress', 'deliveryZone', 'isRepeatCustomer',
+          'previousOrderCount', 'fraudSuccessRate', 'fraudRiskLevel', 'items',
+          'subtotalCostSnapshot', 'subtotalSaleSnapshot', 'deliveryCharge', 'discount',
+          'grandTotal', 'paymentMethod', 'paymentStatus', 'orderStatus',
+          'courierName', 'trackingCode', 'isRead', 'isPreOrder', 'note',
+          'fbp', 'fbc', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+        data.customerPhone is string && data.customerPhone.size() >= 10 && data.customerPhone.size() <= 20 &&
+        data.customerAddress is string && data.customerAddress.size() >= 3 && data.customerAddress.size() <= 300 &&
+        (!('deliveryZone' in data) || data.deliveryZone in ['INSIDE_DHAKA', 'OUTSIDE_DHAKA']) &&
+        (!('isRepeatCustomer' in data) || data.isRepeatCustomer is bool) &&
+        (!('previousOrderCount' in data) || (data.previousOrderCount is number && data.previousOrderCount >= 0)) &&
+        (!('fraudSuccessRate' in data) || (data.fraudSuccessRate is number && data.fraudSuccessRate >= 0 && data.fraudSuccessRate <= 100)) &&
+        (!('fraudRiskLevel' in data) || data.fraudRiskLevel in ['LOW', 'MEDIUM', 'HIGH', 'UNKNOWN']) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 30 && data.items[0] is map &&
+        data.subtotalCostSnapshot is number && data.subtotalCostSnapshot >= 0 &&
+        data.subtotalSaleSnapshot is number && data.subtotalSaleSnapshot >= 0 &&
+        data.deliveryCharge is number && data.deliveryCharge >= 0 &&
+        (!('discount' in data) || (data.discount is number && data.discount >= 0)) &&
+        data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 10000000 &&
+        data.paymentMethod in ['COD', 'BKASH', 'NAGAD', 'SSLCOMMERZ'] &&
+        data.paymentStatus in ['UNPAID', 'PARTIAL_ADVANCE', 'PAID'] &&
+        data.orderStatus in ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'SENT_TO_COURIER', 'DELIVERED', 'CANCELLED', 'HOLD', 'RETURN'] &&
+        (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 48)) &&
+        (!('trackingCode' in data) || (data.trackingCode is string && data.trackingCode.size() <= 80)) &&
+        data.isRead is bool &&
+        (!('isPreOrder' in data) || data.isPreOrder is bool) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        (!('fbp' in data) || (data.fbp is string && data.fbp.size() <= 160)) &&
+        (!('fbc' in data) || (data.fbc is string && data.fbc.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIncompleteOrder(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'customerPhone', 'estimatedTotal', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'customerName', 'customerPhone',
+          'customerAddress', 'cartSummary', 'estimatedTotal', 'note', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 100)) &&
+        data.customerPhone is string && data.customerPhone.size() >= 10 && data.customerPhone.size() <= 20 &&
+        (!('customerAddress' in data) || (data.customerAddress is string && data.customerAddress.size() <= 300)) &&
+        (!('cartSummary' in data) || (data.cartSummary is string && data.cartSummary.size() <= 300)) &&
+        data.estimatedTotal is number && data.estimatedTotal >= 0 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.status in ['ABANDONED', 'CONTACTED', 'RECOVERED'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPixelEvent(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'orderId', 'eventName', 'eventValue', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'orderId', 'orderNumber',
+          'pixelId', 'eventName', 'eventValue', 'currency', 'status', 'fbp', 'fbc',
+          'lastResponse', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        isValidId(data.orderId) &&
+        (!('orderNumber' in data) || (data.orderNumber is string && data.orderNumber.size() <= 40)) &&
+        (!('pixelId' in data) || (data.pixelId is string && data.pixelId.size() <= 64)) &&
+        data.eventName == 'Purchase' &&
+        data.eventValue is number && data.eventValue >= 0 &&
+        (!('currency' in data) || (data.currency is string && data.currency.size() <= 8)) &&
+        data.status in ['HELD', 'PENDING_SEND', 'SENT', 'FAILED'] &&
+        (!('fbp' in data) || (data.fbp is string && data.fbp.size() <= 160)) &&
+        (!('fbc' in data) || (data.fbc is string && data.fbc.size() <= 160)) &&
+        (!('lastResponse' in data) || (data.lastResponse is string && data.lastResponse.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'productId', 'movementType', 'qtyDelta', 'unitCostSnapshot', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'productId', 'productName',
+          'movementType', 'qtyDelta', 'unitCostSnapshot', 'orderId', 'actorUid', 'note', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        isValidId(data.productId) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 140)) &&
+        data.movementType in ['SALE', 'CANCEL_RESTORE', 'RETURN_RESTORE', 'MANUAL_ADJUST', 'PURCHASE_IN', 'PURCHASE_RETURN', 'DAMAGE_OUT', 'STOCK_IN', 'STOCK_OUT'] &&
+        data.qtyDelta is number &&
+        data.unitCostSnapshot is number && data.unitCostSnapshot >= 0 &&
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+        (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupplier(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'name', 'phone',
+          'totalPurchasedBdt', 'totalPaidBdt', 'dueBdt', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'name', 'company', 'phone', 'email',
+          'address', 'openingBalanceBdt', 'totalPurchasedBdt', 'totalPaidBdt', 'dueBdt',
+          'status', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (!('company' in data) || (data.company is string && data.company.size() <= 120)) &&
+        data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        (!('openingBalanceBdt' in data) || data.openingBalanceBdt is number) &&
+        data.totalPurchasedBdt is number && data.totalPurchasedBdt >= 0 &&
+        data.totalPaidBdt is number && data.totalPaidBdt >= 0 &&
+        data.dueBdt is number &&
+        data.status in ['ACTIVE', 'INACTIVE'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPurchase(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'purchaseNumber', 'supplierId', 'productId',
+          'qty', 'returnedQty', 'unitCost', 'totalCostBdt', 'paidBdt', 'dueBdt',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'purchaseNumber', 'supplierId',
+          'supplierName', 'productId', 'productName', 'sku', 'qty', 'returnedQty',
+          'unitCost', 'totalCostBdt', 'paidBdt', 'dueBdt', 'walletId', 'walletName',
+          'status', 'note', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.purchaseNumber is string && data.purchaseNumber.size() >= 1 && data.purchaseNumber.size() <= 40 &&
+        isValidId(data.supplierId) &&
+        (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 100)) &&
+        isValidId(data.productId) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 140)) &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 64)) &&
+        data.qty is number && data.qty >= 1 &&
+        data.returnedQty is number && data.returnedQty >= 0 && data.returnedQty <= data.qty &&
+        data.unitCost is number && data.unitCost >= 0 &&
+        data.totalCostBdt is number && data.totalCostBdt >= 0 &&
+        data.paidBdt is number && data.paidBdt >= 0 &&
+        data.dueBdt is number && data.dueBdt >= 0 &&
+        (!('walletId' in data) || (data.walletId is string && data.walletId.size() <= 128)) &&
+        (!('walletName' in data) || (data.walletName is string && data.walletName.size() <= 80)) &&
+        data.status in ['COMPLETED', 'PARTIAL_RETURN', 'RETURNED'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        (!('createdByUid' in data) || (data.createdByUid is string && data.createdByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRequisition(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'requisitionNumber', 'productId',
+          'requestedQty', 'estimatedUnitCost', 'priority', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'requisitionNumber', 'productId',
+          'productName', 'supplierId', 'supplierName', 'requestedQty',
+          'estimatedUnitCost', 'priority', 'status', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.requisitionNumber is string && data.requisitionNumber.size() >= 1 && data.requisitionNumber.size() <= 40 &&
+        isValidId(data.productId) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 140)) &&
+        (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128)) &&
+        (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 100)) &&
+        data.requestedQty is number && data.requestedQty >= 1 &&
+        data.estimatedUnitCost is number && data.estimatedUnitCost >= 0 &&
+        data.priority in ['LOW', 'NORMAL', 'URGENT'] &&
+        data.status in ['PENDING', 'APPROVED', 'FULFILLED', 'CANCELLED'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDamageRecord(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'productId', 'qty',
+          'unitCostSnapshot', 'totalLossBdt', 'reason', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'productId', 'productName',
+          'sku', 'qty', 'unitCostSnapshot', 'totalLossBdt', 'reason',
+          'note', 'reportedByUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        isValidId(data.productId) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 140)) &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 64)) &&
+        data.qty is number && data.qty >= 1 &&
+        data.unitCostSnapshot is number && data.unitCostSnapshot >= 0 &&
+        data.totalLossBdt is number && data.totalLossBdt >= 0 &&
+        data.reason in ['TRANSIT_DAMAGE', 'WAREHOUSE_DEFECT', 'EXPIRED', 'CUSTOMER_RETURN_DAMAGED', 'OTHER'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        (!('reportedByUid' in data) || (data.reportedByUid is string && data.reportedByUid.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAccountWallet(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'name', 'walletType', 'balanceBdt', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'name', 'walletType',
+          'accountNumber', 'balanceBdt', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.walletType in ['CASH', 'BANK', 'BKASH', 'NAGAD', 'OTHER'] &&
+        (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 64)) &&
+        data.balanceBdt is number &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'entryType', 'category',
+          'amountBdt', 'direction', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'entryType', 'category',
+          'amountBdt', 'direction', 'walletId', 'walletName', 'referenceId',
+          'referenceLabel', 'note', 'actorUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.entryType in ['INCOME', 'EXPENSE', 'SUPPLIER_PAYMENT', 'PURCHASE', 'PURCHASE_RETURN', 'COD_SETTLEMENT', 'DAMAGE_LOSS', 'WALLET_ADJUST'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+        data.amountBdt is number && data.amountBdt >= 0 &&
+        data.direction in ['IN', 'OUT'] &&
+        (!('walletId' in data) || (data.walletId is string && data.walletId.size() <= 128)) &&
+        (!('walletName' in data) || (data.walletName is string && data.walletName.size() <= 80)) &&
+        (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+        (!('referenceLabel' in data) || (data.referenceLabel is string && data.referenceLabel.size() <= 120)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLandingPage(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'title', 'slug', 'headline', 'productId',
+          'offerPriceBdt', 'regularPriceBdt', 'benefits', 'templateStyle', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'title', 'slug', 'headline',
+          'subheadline', 'heroImageUrl', 'productId', 'productName', 'offerPriceBdt',
+          'regularPriceBdt', 'badgeText', 'benefits', 'youtubeUrl', 'checkoutHeadline',
+          'ctaText', 'templateStyle', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isValidSlug(data.slug) &&
+        data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 180 &&
+        (!('subheadline' in data) || (data.subheadline is string && data.subheadline.size() <= 400)) &&
+        (!('heroImageUrl' in data) || (data.heroImageUrl is string && data.heroImageUrl.size() <= 400)) &&
+        isValidId(data.productId) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 140)) &&
+        data.offerPriceBdt is number && data.offerPriceBdt >= 0 &&
+        data.regularPriceBdt is number && data.regularPriceBdt >= 0 &&
+        (!('badgeText' in data) || (data.badgeText is string && data.badgeText.size() <= 60)) &&
+        isBoundedStringList(data.benefits, 12) &&
+        (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 300)) &&
+        (!('checkoutHeadline' in data) || (data.checkoutHeadline is string && data.checkoutHeadline.size() <= 140)) &&
+        (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 60)) &&
+        data.templateStyle in ['SPOTLIGHT', 'SPLIT_ORDER', 'LONG_FORM'] &&
+        data.status in ['PUBLISHED', 'DRAFT'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOffer(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'title', 'code', 'discountType',
+          'discountValue', 'minOrderBdt', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'title', 'code', 'discountType',
+          'discountValue', 'minOrderBdt', 'maxDiscountBdt', 'bannerText', 'active',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+        data.discountType in ['PERCENT', 'FLAT'] &&
+        data.discountValue is number && data.discountValue > 0 &&
+        data.minOrderBdt is number && data.minOrderBdt >= 0 &&
+        (!('maxDiscountBdt' in data) || (data.maxDiscountBdt is number && data.maxDiscountBdt >= 0)) &&
+        (!('bannerText' in data) || (data.bannerText is string && data.bannerText.size() <= 180)) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBlogPost(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'title', 'slug', 'content', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'title', 'slug', 'excerpt',
+          'content', 'coverImageUrl', 'category', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        isValidSlug(data.slug) &&
+        (!('excerpt' in data) || (data.excerpt is string && data.excerpt.size() <= 400)) &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 12000 &&
+        (!('coverImageUrl' in data) || (data.coverImageUrl is string && data.coverImageUrl.size() <= 400)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 64)) &&
+        data.status in ['PUBLISHED', 'DRAFT'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'title', 'url', 'folder', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'tenantId', 'ownerUid', 'staffUids', 'title', 'url', 'folder', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 500 &&
+        data.folder in ['PRODUCTS', 'BANNERS', 'BLOG', 'GENERAL'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProductReview(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'productId', 'reviewerName',
+          'rating', 'comment', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'productId', 'productName',
+          'reviewerName', 'reviewerCity', 'rating', 'comment', 'merchantReply',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        isValidId(data.productId) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 140)) &&
+        data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 80 &&
+        (!('reviewerCity' in data) || (data.reviewerCity is string && data.reviewerCity.size() <= 64)) &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 1000 &&
+        (!('merchantReply' in data) || (data.merchantReply is string && data.merchantReply.size() <= 500)) &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFraudBlock(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'blockType', 'value', 'valueHash',
+          'reason', 'hitCount', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'blockType', 'value', 'valueHash',
+          'reason', 'hitCount', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.blockType in ['PHONE', 'IP', 'DEVICE'] &&
+        data.value is string && data.value.size() >= 3 && data.value.size() <= 160 &&
+        data.valueHash is string && data.valueHash.size() >= 8 && data.valueHash.size() <= 128 &&
+        data.reason is string && data.reason.size() <= 240 &&
+        data.hitCount is number && data.hitCount >= 0 &&
+        data.active is bool &&
+        (!('createdByUid' in data) || (data.createdByUid is string && data.createdByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTutorial(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'youtubeUrl', 'durationLabel', 'summary', 'active', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'titleBn', 'category', 'youtubeUrl', 'durationLabel',
+          'summary', 'summaryBn', 'sortOrder', 'active', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('titleBn' in data) || (data.titleBn is string && data.titleBn.size() <= 180)) &&
+        data.category in ['GETTING_STARTED', 'ORDERS_COURIER', 'MARKETING_PIXEL', 'ACCOUNTS_ERP', 'THEME_BUILDER'] &&
+        data.youtubeUrl is string && data.youtubeUrl.size() >= 1 && data.youtubeUrl.size() <= 320 &&
+        data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 24 &&
+        data.summary is string && data.summary.size() <= 400 &&
+        (!('summaryBn' in data) || (data.summaryBn is string && data.summaryBn.size() <= 450)) &&
+        (!('sortOrder' in data) || data.sortOrder is number) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChangelog(data) {
+      return data.keys().hasAll([
+          'id', 'version', 'releaseDate', 'title', 'highlights', 'category', 'active', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'version', 'releaseDate', 'title', 'titleBn', 'highlights', 'category', 'active', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.version is string && data.version.size() >= 1 && data.version.size() <= 32 &&
+        data.releaseDate is string && data.releaseDate.size() >= 1 && data.releaseDate.size() <= 32 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('titleBn' in data) || (data.titleBn is string && data.titleBn.size() <= 180)) &&
+        isBoundedStringList(data.highlights, 12) &&
+        data.category in ['FEATURE', 'IMPROVEMENT', 'SECURITY'] &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantNotification(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'type', 'title', 'body', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'tenantId', 'ownerUid', 'staffUids', 'type', 'title', 'body', 'isRead', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.type in ['NEW_ORDER', 'LOW_STOCK', 'BILLING_APPROVED', 'PIXEL_SENT', 'SYSTEM'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() <= 300 &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSubscriptionRequest(data) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'requesterUid', 'requestType', 'targetKey',
+          'amountBdt', 'paymentMethod', 'trxId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'tenantName', 'requesterUid', 'requestType', 'targetKey',
+          'targetLabel', 'amountBdt', 'paymentMethod', 'trxId', 'senderPhone',
+          'status', 'reviewNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenantId) &&
+        (!('tenantName' in data) || (data.tenantName is string && data.tenantName.size() <= 80)) &&
+        isValidId(data.requesterUid) &&
+        data.requestType in ['PACKAGE_UPGRADE', 'FEATURE_UNLOCK', 'THEME_UNLOCK', 'BLOCK_UNLOCK'] &&
+        data.targetKey is string && data.targetKey.size() >= 1 && data.targetKey.size() <= 64 &&
+        (!('targetLabel' in data) || (data.targetLabel is string && data.targetLabel.size() <= 120)) &&
+        data.amountBdt is number && data.amountBdt >= 0 &&
+        data.paymentMethod in ['BKASH_MANUAL', 'NAGAD_MANUAL', 'BANK_TRANSFER', 'AUTO_GATEWAY'] &&
+        data.trxId is string && data.trxId.size() >= 3 && data.trxId.size() <= 64 &&
+        (!('senderPhone' in data) || (data.senderPhone is string && data.senderPhone.size() <= 24)) &&
+        data.status in ['PENDING_REVIEW', 'APPROVED', 'REJECTED'] &&
+        (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 240)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['id', 'tenantId', 'authorUid', 'subject', 'message', 'priority', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'tenantId', 'tenantName', 'authorUid', 'subject', 'message', 'priority', 'status', 'adminReply', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.tenantId) &&
+        (!('tenantName' in data) || (data.tenantName is string && data.tenantName.size() <= 80)) &&
+        isValidId(data.authorUid) &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 2000 &&
+        data.priority in ['LOW', 'NORMAL', 'URGENT'] &&
+        data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+        (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 2000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION MATCH BLOCKS
+    // =========================================================================
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (uid == request.auth.uid || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) && isValidAdminRecord(incoming()) && isAdmin() && incoming().uid == uid && incoming().createdAt == request.time;
+      allow update, delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    match /platformSettings/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if resource.data.id == 'global' || isBootstrappedAdmin();
+      allow create, update: if isValidId(docId) && isValidPlatformSettings(incoming()) && isAdmin() && incoming().id == docId && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /packages/{packageId} {
+      allow get: if isValidId(packageId);
+      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow create: if isValidId(packageId) && isValidPackage(incoming()) && isAdmin() && incoming().id == packageId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(packageId) && isValidPackage(incoming()) && isAdmin() && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(packageId) && isAdmin();
+    }
+
+    match /features/{featureKey} {
+      allow get: if isValidId(featureKey);
+      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow create, update: if isValidId(featureKey) && isValidFeature(incoming()) && isAdmin() && incoming().key == featureKey && incoming().updatedAt == request.time;
+      allow delete: if isValidId(featureKey) && isAdmin();
+    }
+
+    match /customFonts/{fontId} {
+      allow get: if isValidId(fontId) && (resource.data.active == true || (isVerified() && resource.data.ownerUid == request.auth.uid) || isAdmin());
+      allow list: if resource.data.active == true || (isVerified() && resource.data.ownerUid == request.auth.uid) || isBootstrappedAdmin();
+      allow create: if isValidId(fontId) && isValidCustomFont(incoming()) && incoming().id == fontId && incoming().createdAt == request.time && (
+        isAdmin() || (
+          isVerified() &&
+          incoming().scope == 'STORE' &&
+          incoming().ownerUid == request.auth.uid &&
+          'tenantId' in incoming() &&
+          isTenantOwner(incoming().tenantId)
+        )
+      );
+      allow update: if isValidId(fontId) && isValidCustomFont(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && (
+        isAdmin() || (
+          isVerified() &&
+          existing().scope == 'STORE' &&
+          existing().ownerUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['familyName', 'fontUrl', 'active'])
+        )
+      );
+      allow delete: if isValidId(fontId) && (isAdmin() || (isVerified() && existing().scope == 'STORE' && existing().ownerUid == request.auth.uid));
+    }
+
+    match /themeTemplates/{themeId} {
+      allow get: if isValidId(themeId);
+      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow create, update: if isValidId(themeId) && isValidThemeTemplate(incoming()) && isAdmin() && incoming().id == themeId && incoming().updatedAt == request.time;
+      allow delete: if isValidId(themeId) && isAdmin();
+    }
+
+    match /themeBlocks/{blockId} {
+      allow get: if isValidId(blockId);
+      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow create, update: if isValidId(blockId) && isValidThemeBlock(incoming()) && isAdmin() && incoming().id == blockId && incoming().updatedAt == request.time;
+      allow delete: if isValidId(blockId) && isAdmin();
+    }
+
+    match /tutorials/{tutorialId} {
+      allow get: if isValidId(tutorialId);
+      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow create, update: if isValidId(tutorialId) && isValidTutorial(incoming()) && isAdmin() && incoming().id == tutorialId && incoming().updatedAt == request.time;
+      allow delete: if isValidId(tutorialId) && isAdmin();
+    }
+
+    match /changelogs/{changelogId} {
+      allow get: if isValidId(changelogId);
+      allow list: if resource.data.active == true || isBootstrappedAdmin();
+      allow create, update: if isValidId(changelogId) && isValidChangelog(incoming()) && isAdmin() && incoming().id == changelogId && incoming().updatedAt == request.time;
+      allow delete: if isValidId(changelogId) && isAdmin();
+    }
+
+    // TENANTS (Public Non-PII Config + Storefront Builder State)
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId);
+      allow list: if resource.data.active == true || (isVerified() && (resource.data.ownerUid == request.auth.uid || (resource.data.staffUids is list && request.auth.uid in resource.data.staffUids))) || isBootstrappedAdmin();
+
+      // Signup creates store in TRIAL with empty grants/unlocks and verified package
+      allow create: if isValidId(tenantId) &&
+        isVerified() &&
+        isValidTenant(incoming()) &&
+        incoming().id == tenantId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().staffUids.size() == 1 &&
+        incoming().staffUids[0] == request.auth.uid &&
+        incoming().grantedFeatures.size() == 0 &&
+        incoming().revokedFeatures.size() == 0 &&
+        (!('unlockedThemeIds' in incoming()) || incoming().unlockedThemeIds.size() == 0) &&
+        (!('unlockedBlockIds' in incoming()) || incoming().unlockedBlockIds.size() == 0) &&
+        (!('domainVerified' in incoming()) || incoming().domainVerified == false) &&
+        incoming().subscriptionStatus == 'TRIAL' &&
+        incoming().active == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/packages/$(incoming().packageId));
+
+      // Tiered updates: Super Admin can manage billing/overrides; Store Owner can only edit storefront, operational configs, or bounded staffUids
+      allow update: if isValidId(tenantId) && isVerified() && isValidTenant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().ownerUid == request.auth.uid && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'customDomain', 'themeConfig', 'storeFontEn', 'storeFontBn',
+                'currencySymbol', 'deliveryConfig', 'paymentMethodsPublic', 'orderSettings',
+                'productSettings', 'invoiceSettings', 'chatWidgetConfig',
+                'pixelPublicConfig', 'fraudPublicConfig', 'marketingConfig', 'policyPages', 'updatedAt'
+              ]) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['staffUids', 'updatedAt']) &&
+                existing().ownerUid in incoming().staffUids
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(tenantId) && isAdmin();
+
+      // -----------------------------------------------------------------------
+      // PII & API SECRETS ISOLATION
+      // -----------------------------------------------------------------------
+      match /private/{secretDocId} {
+        allow get: if isValidId(tenantId) && isValidId(secretDocId) && (isTenantOwner(tenantId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+        allow create: if isValidId(tenantId) && isValidId(secretDocId) && isVerified() &&
+          isValidTenantSecrets(incoming(), tenantId) &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isTenantOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(secretDocId) && isVerified() &&
+          isValidTenantSecrets(incoming(), tenantId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().updatedAt == request.time &&
+          (isTenantOwner(tenantId) || isAdmin());
+        allow delete: if isValidId(tenantId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // MULTI-STAFF RBAC MEMBERS
+      // -----------------------------------------------------------------------
+      match /members/{uid} {
+        allow get: if isValidId(tenantId) && isValidId(uid) && isVerified() && (uid == request.auth.uid || isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(uid) && isVerified() &&
+          isValidTenantMember(incoming(), tenantId) &&
+          incoming().uid == uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid && (
+            isAdmin() ||
+            isTenantOwner(tenantId) ||
+            (uid == request.auth.uid && tenantDoc(tenantId).ownerUid == request.auth.uid && incoming().role == 'OWNER')
+          );
+        allow update: if isValidId(tenantId) && isValidId(uid) && isVerified() &&
+          isValidTenantMember(incoming(), tenantId) &&
+          incoming().uid == existing().uid &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isTenantOwner(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'updatedAt'])));
+        allow delete: if isValidId(tenantId) && isValidId(uid) && (isAdmin() || (isTenantOwner(tenantId) && uid != request.auth.uid));
+      }
+
+      // -----------------------------------------------------------------------
+      // STORE CATEGORIES (Public Read Active, Staff Write)
+      // -----------------------------------------------------------------------
+      match /categories/{categoryId} {
+        allow get: if isValidId(tenantId) && isValidId(categoryId) && (resource.data.active == true || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.active == true || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(categoryId) && isVerified() &&
+          isValidCategory(incoming(), tenantId) &&
+          incoming().id == categoryId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(categoryId) && isVerified() &&
+          isValidCategory(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'imageUrl', 'priority', 'active', 'staffUids', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(categoryId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // STORE PRODUCTS (Public Read Active, Staff Write)
+      // -----------------------------------------------------------------------
+      match /products/{productId} {
+        allow get: if isValidId(tenantId) && isValidId(productId) && (resource.data.status == 'ACTIVE' || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.status == 'ACTIVE' || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(productId) && isVerified() &&
+          isValidProduct(incoming(), tenantId) &&
+          incoming().id == productId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(productId) && isVerified() &&
+          isValidProduct(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) && (
+            // Action 1: Quick inline stock update
+            incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt']) ||
+            // Action 2: Full product edit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'slug', 'categoryId', 'categoryName', 'sku',
+              'regularPrice', 'salePrice', 'purchaseCost', 'stockQty',
+              'lowStockThreshold', 'desktopImage', 'description',
+              'tags', 'variants', 'status', 'staffUids', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(tenantId) && isValidId(productId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // CUSTOMERS CRM (PII Isolated: Tenant Staff / Admin Only)
+      // -----------------------------------------------------------------------
+      match /customers/{customerId} {
+        allow get: if isValidId(tenantId) && isValidId(customerId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(customerId) && isVerified() &&
+          isValidCustomer(incoming(), tenantId) &&
+          incoming().id == customerId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(customerId) && isVerified() &&
+          isValidCustomer(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'address', 'totalOrders', 'deliveredOrders',
+            'cancelledOrders', 'totalSpentBdt', 'fraudSuccessRate', 'staffUids', 'updatedAt'
+          ]);
+        allow delete: if isValidId(tenantId) && isValidId(customerId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // ORDERS (Public Checkout Create, PII Isolated Staff Read/Update)
+      // -----------------------------------------------------------------------
+      match /orders/{orderId} {
+        allow get: if isValidId(tenantId) && isValidId(orderId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+
+        allow create: if isValidId(tenantId) && isValidId(orderId) &&
+          isValidOrder(incoming(), tenantId) &&
+          incoming().id == orderId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          tenantDoc(tenantId).active == true &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().orderStatus == 'PENDING' &&
+          incoming().paymentStatus in ['UNPAID', 'PARTIAL_ADVANCE'] &&
+          incoming().isRead == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        // Terminal State Lock: Cancelled/Return orders immutable unless Super Admin
+        allow update: if isValidId(tenantId) && isValidId(orderId) && isVerified() &&
+          isValidOrder(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              isTenantStaff(tenantId) &&
+              !(existing().orderStatus in ['CANCELLED', 'RETURN']) && (
+                // Action: Mark read
+                incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']) ||
+                // Action: Status / Courier / Payment update
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'orderStatus', 'paymentStatus', 'courierName', 'trackingCode', 'isRead', 'note', 'updatedAt'
+                ]) ||
+                // Action: Billing address / note edit
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'customerName', 'customerPhone', 'customerAddress', 'deliveryZone', 'deliveryCharge', 'discount', 'grandTotal', 'note', 'updatedAt'
+                ])
+              )
+            )
+          );
+
+        allow delete: if isValidId(tenantId) && isValidId(orderId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // INCOMPLETE ORDERS (Abandoned Checkout Recovery, PII Isolated)
+      // -----------------------------------------------------------------------
+      match /incompleteOrders/{incompleteId} {
+        allow get: if isValidId(tenantId) && isValidId(incompleteId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(incompleteId) &&
+          isValidIncompleteOrder(incoming(), tenantId) &&
+          incoming().id == incompleteId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          tenantDoc(tenantId).active == true &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().status == 'ABANDONED' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(incompleteId) && isVerified() &&
+          isValidIncompleteOrder(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(incompleteId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // META PIXEL ISOLATE OUTBOX
+      // -----------------------------------------------------------------------
+      match /pixelIsolateEvents/{eventId} {
+        allow get: if isValidId(tenantId) && isValidId(eventId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(eventId) &&
+          isValidPixelEvent(incoming(), tenantId) &&
+          incoming().id == eventId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          tenantDoc(tenantId).active == true &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().status == 'HELD' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(eventId) && isVerified() &&
+          isValidPixelEvent(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastResponse', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(eventId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // STOCK MOVEMENT LEDGER (V1->V2 ERP HOOK)
+      // -----------------------------------------------------------------------
+      match /stockMovements/{movementId} {
+        allow get: if isValidId(tenantId) && isValidId(movementId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(movementId) && isVerified() &&
+          isValidStockMovement(incoming(), tenantId) &&
+          incoming().id == movementId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update, delete: if false; // Immutable accounting audit ledger
+      }
+
+      // -----------------------------------------------------------------------
+      // SUPPLIERS (Wholesale Vendors & Payable Balances)
+      // -----------------------------------------------------------------------
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(tenantId) && isValidId(supplierId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(supplierId) && isVerified() &&
+          isValidSupplier(incoming(), tenantId) &&
+          incoming().id == supplierId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(supplierId) && isVerified() &&
+          isValidSupplier(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'company', 'phone', 'email', 'address', 'totalPurchasedBdt',
+            'totalPaidBdt', 'dueBdt', 'status', 'note', 'staffUids', 'updatedAt'
+          ]);
+        allow delete: if isValidId(tenantId) && isValidId(supplierId) && (isTenantOwner(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // PURCHASES & SUPPLIER RETURNS
+      // -----------------------------------------------------------------------
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(tenantId) && isValidId(purchaseId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(purchaseId) && isVerified() &&
+          isValidPurchase(incoming(), tenantId) &&
+          incoming().id == purchaseId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().status == 'COMPLETED' &&
+          incoming().returnedQty == 0 &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(purchaseId) && isVerified() &&
+          isValidPurchase(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'returnedQty', 'paidBdt', 'dueBdt', 'status', 'note', 'updatedAt'
+          ]);
+        allow delete: if isValidId(tenantId) && isValidId(purchaseId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // RESTOCK REQUISITIONS
+      // -----------------------------------------------------------------------
+      match /requisitions/{requisitionId} {
+        allow get: if isValidId(tenantId) && isValidId(requisitionId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(requisitionId) && isVerified() &&
+          isValidRequisition(incoming(), tenantId) &&
+          incoming().id == requisitionId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().status == 'PENDING' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(requisitionId) && isVerified() &&
+          isValidRequisition(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'supplierId', 'supplierName', 'requestedQty', 'estimatedUnitCost',
+            'priority', 'status', 'note', 'updatedAt'
+          ]);
+        allow delete: if isValidId(tenantId) && isValidId(requisitionId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // DAMAGE INVENTORY RECORDS (Immutable Audit Log)
+      // -----------------------------------------------------------------------
+      match /damages/{damageId} {
+        allow get: if isValidId(tenantId) && isValidId(damageId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(damageId) && isVerified() &&
+          isValidDamageRecord(incoming(), tenantId) &&
+          incoming().id == damageId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update, delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // ACCOUNT WALLETS (Cash, Bank, bKash, Nagad)
+      // -----------------------------------------------------------------------
+      match /accountWallets/{walletId} {
+        allow get: if isValidId(tenantId) && isValidId(walletId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(walletId) && isVerified() &&
+          isValidAccountWallet(incoming(), tenantId) &&
+          incoming().id == walletId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(walletId) && isVerified() &&
+          isValidAccountWallet(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'walletType', 'accountNumber', 'balanceBdt', 'active', 'staffUids', 'updatedAt'
+          ]);
+        allow delete: if isValidId(tenantId) && isValidId(walletId) && (isTenantOwner(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // FINANCIAL LEDGER ENTRIES (Immutable Double-Sided Journal)
+      // -----------------------------------------------------------------------
+      match /ledgerEntries/{entryId} {
+        allow get: if isValidId(tenantId) && isValidId(entryId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(entryId) && isVerified() &&
+          isValidLedgerEntry(incoming(), tenantId) &&
+          incoming().id == entryId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update, delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // CAMPAIGN LANDING PAGES (Public Read Published, Staff Write)
+      // -----------------------------------------------------------------------
+      match /landingPages/{pageId} {
+        allow get: if isValidId(tenantId) && isValidId(pageId) && (resource.data.status == 'PUBLISHED' || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.status == 'PUBLISHED' || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(pageId) && isVerified() &&
+          isValidLandingPage(incoming(), tenantId) &&
+          incoming().id == pageId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(pageId) && isVerified() &&
+          isValidLandingPage(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow delete: if isValidId(tenantId) && isValidId(pageId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // PROMO OFFERS & COUPONS (Public Read Active, Staff Write)
+      // -----------------------------------------------------------------------
+      match /offers/{offerId} {
+        allow get: if isValidId(tenantId) && isValidId(offerId) && (resource.data.active == true || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.active == true || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(offerId) && isVerified() &&
+          isValidOffer(incoming(), tenantId) &&
+          incoming().id == offerId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(offerId) && isVerified() &&
+          isValidOffer(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow delete: if isValidId(tenantId) && isValidId(offerId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // STORE BLOG POSTS (Public Read Published, Staff Write)
+      // -----------------------------------------------------------------------
+      match /blogs/{blogId} {
+        allow get: if isValidId(tenantId) && isValidId(blogId) && (resource.data.status == 'PUBLISHED' || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.status == 'PUBLISHED' || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(blogId) && isVerified() &&
+          isValidBlogPost(incoming(), tenantId) &&
+          incoming().id == blogId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(blogId) && isVerified() &&
+          isValidBlogPost(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow delete: if isValidId(tenantId) && isValidId(blogId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // MEDIA GALLERY ASSETS (Staff Read & Manage)
+      // -----------------------------------------------------------------------
+      match /mediaAssets/{assetId} {
+        allow get: if isValidId(tenantId) && isValidId(assetId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(assetId) && isVerified() &&
+          isValidMediaAsset(incoming(), tenantId) &&
+          incoming().id == assetId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if false;
+        allow delete: if isValidId(tenantId) && isValidId(assetId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // CUSTOMER PRODUCT REVIEWS (Public Read Approved, Public Submit Pending, Staff Moderate)
+      // -----------------------------------------------------------------------
+      match /reviews/{reviewId} {
+        allow get: if isValidId(tenantId) && isValidId(reviewId) && (resource.data.status == 'APPROVED' || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.status == 'APPROVED' || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(reviewId) &&
+          isValidProductReview(incoming(), tenantId) &&
+          incoming().id == reviewId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          tenantDoc(tenantId).active == true &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().status == 'PENDING' &&
+          (!('merchantReply' in incoming()) || incoming().merchantReply == '') &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(reviewId) && isVerified() &&
+          isValidProductReview(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().productId == existing().productId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'merchantReply', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(reviewId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // FRAUD IP / PHONE / DEVICE BLOCKER (PII Isolated: Tenant Staff / Admin Only)
+      // -----------------------------------------------------------------------
+      match /fraudBlocks/{blockId} {
+        allow get: if isValidId(tenantId) && isValidId(blockId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(blockId) && isVerified() &&
+          isValidFraudBlock(incoming(), tenantId) &&
+          incoming().id == blockId &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(blockId) && isVerified() &&
+          isValidFraudBlock(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'hitCount', 'active', 'staffUids', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(blockId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // TENANT NOTIFICATIONS
+      // -----------------------------------------------------------------------
+      match /notifications/{notificationId} {
+        allow get: if isValidId(tenantId) && isValidId(notificationId) && (isTenantStaff(tenantId) || isAdmin());
+        allow list: if isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(notificationId) &&
+          isValidTenantNotification(incoming(), tenantId) &&
+          incoming().id == notificationId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().isRead == false &&
+          incoming().createdAt == request.time && (
+            incoming().type == 'NEW_ORDER' || isTenantStaff(tenantId) || isAdmin()
+          );
+        allow update: if isValidId(tenantId) && isValidId(notificationId) && isVerified() &&
+          isValidTenantNotification(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          (isTenantStaff(tenantId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+        allow delete: if isValidId(tenantId) && isValidId(notificationId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+    }
+
+    // =========================================================================
+    // SUBSCRIPTION & FEATURE UNLOCK BILLING QUEUE (Hybrid Manual/Auto)
+    // =========================================================================
+    match /subscriptionRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (resource.data.requesterUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.requesterUid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(requestId) && isVerified() &&
+        isValidSubscriptionRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'PENDING_REVIEW' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantOwner(incoming().tenantId);
+
+      // Terminal State Lock: Only Super Admin can approve/reject PENDING_REVIEW requests
+      allow update: if isValidId(requestId) && isVerified() &&
+        isValidSubscriptionRequest(incoming()) &&
+        isAdmin() &&
+        existing().status == 'PENDING_REVIEW' &&
+        incoming().id == existing().id &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // =========================================================================
+    // SUPPORT TICKETS
+    // =========================================================================
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isVerified() && (resource.data.authorUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.authorUid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(ticketId) && isVerified() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().id == ticketId &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantStaff(incoming().tenantId);
+
+      allow update: if isValidId(ticketId) && isVerified() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt'])) ||
+          (existing().authorUid == request.auth.uid && existing().status != 'RESOLVED' && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'priority', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+  }
+}

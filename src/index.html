@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Ecomsentrix — Multi-Tenant Bangladesh E-Commerce SaaS & ERP</title>
+    <base href="/" />
+    <script>
+      window.addEventListener(
+        'error',
+        function (event) {
+          var src = event && event.filename ? String(event.filename) : '';
+          if (
+            src.indexOf('chrome-extension://') === 0 ||
+            src.indexOf('moz-extension://') === 0 ||
+            src.indexOf('safari-extension://') === 0
+          ) {
+            event.stopImmediatePropagation();
+            event.preventDefault();
+          }
+        },
+        true,
+      );
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#18181b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Ecomsentrix" />
+    <meta
+      name="description"
+      content="Launch, manage, and scale Bangladesh e-commerce stores with Store Admin ERP, Live Fraud Checking, Meta Pixel Isolate, bKash/Nagad checkout, and Plug & Play storefronts."
+    />
+    <meta property="og:title" content="Ecomsentrix — Multi-Tenant Bangladesh E-Commerce SaaS & ERP" />
+    <meta
+      property="og:description"
+      content="Enterprise Store Admin PWA, Live Fraud Checker, Meta Pixel Isolate, and Plug & Play storefront themes for Bangladesh merchants."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Anek+Bangla:wght@400;500;600;700&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-zinc-50 text-zinc-950 antialiased selection:bg-zinc-900 selection:text-white">
+    <app-root></app-root>
+    <noscript>Please enable JavaScript to continue using this application.</noscript>
+  </body>
+</html>

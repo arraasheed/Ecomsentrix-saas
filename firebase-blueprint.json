@@ -1,0 +1,920 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "Super Admin Record",
+      "description": "Authorizes platform super-administrators by UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "Platform Settings & Landing CMS",
+      "description": "Global platform configuration, SaaS landing CMS copy, and global admin English/Bangla font selection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 180 },
+        "heroTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "heroSubtitle": { "type": "string", "maxLength": 360 },
+        "heroCtaText": { "type": "string", "maxLength": 48 },
+        "adminVersion": { "type": "string", "maxLength": 24 },
+        "lastUpdatedLabel": { "type": "string", "maxLength": 32 },
+        "platformEnFontId": { "type": "string", "maxLength": 64 },
+        "platformBnFontId": { "type": "string", "maxLength": 64 },
+        "platformEnFontFamily": { "type": "string", "maxLength": 120 },
+        "platformBnFontFamily": { "type": "string", "maxLength": 120 },
+        "platformEnFontUrl": { "type": "string", "maxLength": 320 },
+        "platformBnFontUrl": { "type": "string", "maxLength": 320 },
+        "manualBkashNumber": { "type": "string", "maxLength": 32 },
+        "manualNagadNumber": { "type": "string", "maxLength": 32 },
+        "supportWhatsapp": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "brandName", "heroTitle", "adminVersion", "updatedAt"]
+    },
+    "Package": {
+      "title": "Subscription Package",
+      "description": "SaaS subscription tier with quotas and included feature keys.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "audience": { "type": "string", "maxLength": 120 },
+        "monthlyPriceBdt": { "type": "number" },
+        "yearlyPriceBdt": { "type": "number" },
+        "productLimit": { "type": "number" },
+        "monthlyOrderLimit": { "type": "number" },
+        "staffLimit": { "type": "number" },
+        "featureKeys": { "type": "array" },
+        "isPopular": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "monthlyPriceBdt", "yearlyPriceBdt", "productLimit", "monthlyOrderLimit", "staffLimit", "featureKeys", "active", "createdAt", "updatedAt"]
+    },
+    "Feature": {
+      "title": "Dynamic Feature / Add-on",
+      "description": "Platform feature module registered dynamically by Super Admin for package gating and 1-click store unlocks.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["CORE_OPERATIONS", "LOGISTICS", "PAYMENTS", "MARKETING_PIXEL", "FRAUD_SECURITY", "DESIGN_BRANDING", "ACCOUNTS_ERP"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "icon": { "type": "string", "maxLength": 48 },
+        "routePath": { "type": "string", "maxLength": 120 },
+        "addonPriceBdt": { "type": "number" },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "ONE_TIME"] },
+        "previewSummary": { "type": "string", "maxLength": 360 },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "name", "category", "description", "icon", "routePath", "addonPriceBdt", "billingCycle", "active", "updatedAt"]
+    },
+    "CustomFont": {
+      "title": "Custom English & Bangla Font",
+      "description": "Managed typography entry supporting Google Fonts and custom .woff2 URLs for EN/BN rendering.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "enum": ["PLATFORM", "STORE"] },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "enum": ["EN", "BN"] },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sourceType": { "type": "string", "enum": ["GOOGLE", "WOFF2_URL"] },
+        "fontUrl": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "scope", "language", "familyName", "sourceType", "fontUrl", "active", "createdAt"]
+    },
+    "ThemeTemplate": {
+      "title": "Ready-Made Storefront Theme",
+      "description": "Plug & Play storefront template registered by Super Admin with unlock tier and default block layout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "tier": { "type": "string", "enum": ["FREE", "PACKAGE", "PREMIUM"] },
+        "unlockPriceBdt": { "type": "number" },
+        "headerBlockId": { "type": "string", "maxLength": 64 },
+        "sliderBlockId": { "type": "string", "maxLength": 64 },
+        "categoryBlockId": { "type": "string", "maxLength": 64 },
+        "productCardBlockId": { "type": "string", "maxLength": 64 },
+        "footerBlockId": { "type": "string", "maxLength": 64 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "tier", "unlockPriceBdt", "headerBlockId", "sliderBlockId", "categoryBlockId", "productCardBlockId", "footerBlockId", "active", "updatedAt"]
+    },
+    "ThemeBlock": {
+      "title": "Plug & Play Storefront Block",
+      "description": "Modular section variant (Header, Slider, Category, Product Card, Footer) for WoodMart-style theme composition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slot": { "type": "string", "enum": ["HEADER", "SLIDER", "CATEGORY", "PRODUCT_CARD", "FOOTER"] },
+        "variantKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "tier": { "type": "string", "enum": ["FREE", "PACKAGE", "PREMIUM"] },
+        "unlockPriceBdt": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slot", "variantKey", "name", "tier", "unlockPriceBdt", "active", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Store Tenant (Public & Non-PII Config)",
+      "description": "Multi-tenant merchant store public routing, subscription summary, feature overrides, and Plug & Play storefront theme config.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "customDomain": { "type": "string", "maxLength": 128 },
+        "domainVerified": { "type": "boolean" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffUids": { "type": "array" },
+        "packageId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "packageName": { "type": "string", "maxLength": 80 },
+        "subscriptionStatus": { "type": "string", "enum": ["ACTIVE", "TRIAL", "SUSPENDED", "EXPIRED"] },
+        "subscriptionDaysLeft": { "type": "number" },
+        "grantedFeatures": { "type": "array" },
+        "revokedFeatures": { "type": "array" },
+        "unlockedThemeIds": { "type": "array" },
+        "unlockedBlockIds": { "type": "array" },
+        "themeConfig": { "type": "object" },
+        "storeFontEn": { "type": "string", "maxLength": 120 },
+        "storeFontBn": { "type": "string", "maxLength": 120 },
+        "currencySymbol": { "type": "string", "maxLength": 8 },
+        "deliveryConfig": { "type": "object" },
+        "paymentMethodsPublic": { "type": "object" },
+        "orderSettings": { "type": "object" },
+        "productSettings": { "type": "object" },
+        "invoiceSettings": { "type": "object" },
+        "chatWidgetConfig": { "type": "object" },
+        "pixelPublicConfig": { "type": "object" },
+        "fraudPublicConfig": { "type": "object" },
+        "marketingConfig": { "type": "object" },
+        "policyPages": { "type": "object" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "ownerUid", "staffUids", "packageId", "subscriptionStatus", "grantedFeatures", "revokedFeatures", "active", "createdAt", "updatedAt"]
+    },
+    "TenantPrivateSecrets": {
+      "title": "Tenant Private Secrets & Owner PII",
+      "description": "Isolated sub-document for owner billing contact, courier API credentials, payment merchant keys, fraud API key, and Meta CAPI token.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "ownerPhone": { "type": "string", "maxLength": 24 },
+        "fraudApiKey": { "type": "string", "maxLength": 256 },
+        "steadfastApiKey": { "type": "string", "maxLength": 256 },
+        "steadfastSecretKey": { "type": "string", "maxLength": 256 },
+        "pathaoClientId": { "type": "string", "maxLength": 160 },
+        "pathaoClientSecret": { "type": "string", "maxLength": 256 },
+        "bkashAppKey": { "type": "string", "maxLength": 256 },
+        "bkashAppSecret": { "type": "string", "maxLength": 256 },
+        "nagadMerchantId": { "type": "string", "maxLength": 160 },
+        "sslcommerzStoreId": { "type": "string", "maxLength": 160 },
+        "smsApiKey": { "type": "string", "maxLength": 256 },
+        "smsSenderId": { "type": "string", "maxLength": 64 },
+        "metaCapiAccessToken": { "type": "string", "maxLength": 512 },
+        "metaTestEventCode": { "type": "string", "maxLength": 64 },
+        "tiktokAccessToken": { "type": "string", "maxLength": 512 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "ownerEmail", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "Tenant Staff Member",
+      "description": "Multi-staff RBAC membership within a store.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["OWNER", "MANAGER", "ORDER_HANDLER", "ACCOUNTANT"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "INVITED", "DISABLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tenantId", "ownerUid", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Store Category",
+      "description": "Store product taxonomy item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "priority": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "name", "slug", "priority", "active", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Store Product",
+      "description": "Inventory item with purchaseCost & salePrice hooks and variant matrix.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 80 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "regularPrice": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "purchaseCost": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "openingStock": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "desktopImage": { "type": "string", "maxLength": 400 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "tags": { "type": "array" },
+        "variants": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DRAFT", "INACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "name", "slug", "regularPrice", "salePrice", "purchaseCost", "stockQty", "status", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Store Customer Directory Entry",
+      "description": "Customer repeat-order ledger & courier success snapshot (PII isolated to tenant staff).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 300 },
+        "totalOrders": { "type": "number" },
+        "deliveredOrders": { "type": "number" },
+        "cancelledOrders": { "type": "number" },
+        "totalSpentBdt": { "type": "number" },
+        "fraudSuccessRate": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "name", "phone", "totalOrders", "totalSpentBdt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Customer Order",
+      "description": "Checkout order with immutable cost/sale snapshots, repeat count, fraud check rate, and courier tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "customerAddress": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "deliveryZone": { "type": "string", "enum": ["INSIDE_DHAKA", "OUTSIDE_DHAKA"] },
+        "isRepeatCustomer": { "type": "boolean" },
+        "previousOrderCount": { "type": "number" },
+        "fraudSuccessRate": { "type": "number" },
+        "fraudRiskLevel": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "UNKNOWN"] },
+        "items": { "type": "array" },
+        "subtotalCostSnapshot": { "type": "number" },
+        "subtotalSaleSnapshot": { "type": "number" },
+        "deliveryCharge": { "type": "number" },
+        "discount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["COD", "BKASH", "NAGAD", "SSLCOMMERZ"] },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIAL_ADVANCE", "PAID"] },
+        "orderStatus": { "type": "string", "enum": ["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED", "SENT_TO_COURIER", "DELIVERED", "CANCELLED", "HOLD", "RETURN"] },
+        "courierName": { "type": "string", "maxLength": 48 },
+        "trackingCode": { "type": "string", "maxLength": 80 },
+        "isRead": { "type": "boolean" },
+        "isPreOrder": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 400 },
+        "fbp": { "type": "string", "maxLength": 160 },
+        "fbc": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "orderNumber", "customerName", "customerPhone", "customerAddress", "items", "subtotalCostSnapshot", "subtotalSaleSnapshot", "deliveryCharge", "grandTotal", "paymentMethod", "paymentStatus", "orderStatus", "isRead", "createdAt", "updatedAt"]
+    },
+    "IncompleteOrder": {
+      "title": "Incomplete Order (Abandoned Checkout)",
+      "description": "Captured partial checkout form before submission for WhatsApp/Call recovery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "cartSummary": { "type": "string", "maxLength": 300 },
+        "estimatedTotal": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["ABANDONED", "CONTACTED", "RECOVERED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "customerPhone", "estimatedTotal", "status", "createdAt", "updatedAt"]
+    },
+    "PixelIsolateEvent": {
+      "title": "Meta Pixel Isolate Outbox Event",
+      "description": "Holds Purchase CAPI events until order reaches Delivered status, preventing junk traffic optimization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "pixelId": { "type": "string", "maxLength": 64 },
+        "eventName": { "type": "string", "enum": ["Purchase"] },
+        "eventValue": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "status": { "type": "string", "enum": ["HELD", "PENDING_SEND", "SENT", "FAILED"] },
+        "fbp": { "type": "string", "maxLength": 160 },
+        "fbc": { "type": "string", "maxLength": 160 },
+        "lastResponse": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "orderId", "eventName", "eventValue", "status", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "Inventory Stock Movement Ledger",
+      "description": "V1->V2 ERP accounting hook logging stock deductions, cancel/return restores, and manual adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "movementType": { "type": "string", "enum": ["SALE", "CANCEL_RESTORE", "RETURN_RESTORE", "MANUAL_ADJUST", "PURCHASE_IN", "PURCHASE_RETURN", "DAMAGE_OUT", "STOCK_IN", "STOCK_OUT"] },
+        "qtyDelta": { "type": "number" },
+        "unitCostSnapshot": { "type": "number" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "productId", "movementType", "qtyDelta", "unitCostSnapshot", "createdAt"]
+    },
+    "Supplier": {
+      "title": "Store Supplier",
+      "description": "Wholesale vendor / supplier ledger with payable due and purchase totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "company": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "openingBalanceBdt": { "type": "number" },
+        "totalPurchasedBdt": { "type": "number" },
+        "totalPaidBdt": { "type": "number" },
+        "dueBdt": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "name", "phone", "totalPurchasedBdt", "totalPaidBdt", "dueBdt", "status", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Supplier Stock Purchase",
+      "description": "Direct stock purchase from supplier with unit cost, paid amount, payable due, and return tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "purchaseNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "qty": { "type": "number" },
+        "returnedQty": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "totalCostBdt": { "type": "number" },
+        "paidBdt": { "type": "number" },
+        "dueBdt": { "type": "number" },
+        "walletId": { "type": "string", "maxLength": 128 },
+        "walletName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["COMPLETED", "PARTIAL_RETURN", "RETURNED"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "purchaseNumber", "supplierId", "productId", "qty", "returnedQty", "unitCost", "totalCostBdt", "paidBdt", "dueBdt", "status", "createdAt", "updatedAt"]
+    },
+    "Requisition": {
+      "title": "Restock Requisition",
+      "description": "Internal restock request workflow from store staff/admin before issuing supplier purchase.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "requisitionNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "requestedQty": { "type": "number" },
+        "estimatedUnitCost": { "type": "number" },
+        "priority": { "type": "string", "enum": ["LOW", "NORMAL", "URGENT"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "FULFILLED", "CANCELLED"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "requisitionNumber", "productId", "requestedQty", "estimatedUnitCost", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "DamageRecord": {
+      "title": "Damage Inventory Record",
+      "description": "Immutable damaged stock write-off tracking unit cost loss.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "qty": { "type": "number" },
+        "unitCostSnapshot": { "type": "number" },
+        "totalLossBdt": { "type": "number" },
+        "reason": { "type": "string", "enum": ["TRANSIT_DAMAGE", "WAREHOUSE_DEFECT", "EXPIRED", "CUSTOMER_RETURN_DAMAGED", "OTHER"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "reportedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "productId", "qty", "unitCostSnapshot", "totalLossBdt", "reason", "createdAt"]
+    },
+    "AccountWallet": {
+      "title": "Store Payment & Cash Wallet",
+      "description": "Cash, Bank, bKash, and Nagad financial account tracking live store liquidity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "walletType": { "type": "string", "enum": ["CASH", "BANK", "BKASH", "NAGAD", "OTHER"] },
+        "accountNumber": { "type": "string", "maxLength": 64 },
+        "balanceBdt": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "name", "walletType", "balanceBdt", "active", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "Financial Ledger Entry",
+      "description": "Immutable cashbook & accounting journal entry for expenses, supplier payments, purchases, and settlements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "entryType": { "type": "string", "enum": ["INCOME", "EXPENSE", "SUPPLIER_PAYMENT", "PURCHASE", "PURCHASE_RETURN", "COD_SETTLEMENT", "DAMAGE_LOSS", "WALLET_ADJUST"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "amountBdt": { "type": "number" },
+        "direction": { "type": "string", "enum": ["IN", "OUT"] },
+        "walletId": { "type": "string", "maxLength": 128 },
+        "walletName": { "type": "string", "maxLength": 80 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceLabel": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 300 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "entryType", "category", "amountBdt", "direction", "createdAt"]
+    },
+    "LandingPage": {
+      "title": "Store Campaign Landing Page",
+      "description": "High-conversion single-product or campaign landing page with direct checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "headline": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "subheadline": { "type": "string", "maxLength": 400 },
+        "heroImageUrl": { "type": "string", "maxLength": 400 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "offerPriceBdt": { "type": "number" },
+        "regularPriceBdt": { "type": "number" },
+        "badgeText": { "type": "string", "maxLength": 60 },
+        "benefits": { "type": "array" },
+        "youtubeUrl": { "type": "string", "maxLength": 300 },
+        "checkoutHeadline": { "type": "string", "maxLength": 140 },
+        "ctaText": { "type": "string", "maxLength": 60 },
+        "templateStyle": { "type": "string", "enum": ["SPOTLIGHT", "SPLIT_ORDER", "LONG_FORM"] },
+        "status": { "type": "string", "enum": ["PUBLISHED", "DRAFT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "title", "slug", "headline", "productId", "offerPriceBdt", "regularPriceBdt", "benefits", "templateStyle", "status", "createdAt", "updatedAt"]
+    },
+    "StoreOffer": {
+      "title": "Store Promo Offer & Coupon",
+      "description": "Promo coupon codes and flash offer rules validated on storefront checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "discountType": { "type": "string", "enum": ["PERCENT", "FLAT"] },
+        "discountValue": { "type": "number" },
+        "minOrderBdt": { "type": "number" },
+        "maxDiscountBdt": { "type": "number" },
+        "bannerText": { "type": "string", "maxLength": 180 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "title", "code", "discountType", "discountValue", "minOrderBdt", "active", "createdAt", "updatedAt"]
+    },
+    "TenantNotification": {
+      "title": "Store Notification",
+      "description": "In-app notification entry for orders, low stock, billing approvals, and pixel events.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "type": { "type": "string", "enum": ["NEW_ORDER", "LOW_STOCK", "BILLING_APPROVED", "PIXEL_SENT", "SYSTEM"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 300 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "type", "title", "body", "isRead", "createdAt"]
+    },
+    "SubscriptionRequest": {
+      "title": "Billing & Feature Unlock Request",
+      "description": "Hybrid auto/manual bKash/Nagad/Bank TrxID unlock request reviewed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantName": { "type": "string", "maxLength": 80 },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestType": { "type": "string", "enum": ["PACKAGE_UPGRADE", "FEATURE_UNLOCK", "THEME_UNLOCK", "BLOCK_UNLOCK"] },
+        "targetKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetLabel": { "type": "string", "maxLength": 120 },
+        "amountBdt": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["BKASH_MANUAL", "NAGAD_MANUAL", "BANK_TRANSFER", "AUTO_GATEWAY"] },
+        "trxId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "senderPhone": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED"] },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "requesterUid", "requestType", "targetKey", "amountBdt", "paymentMethod", "trxId", "status", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "Merchant Support Ticket",
+      "description": "Ticket submitted by store admin to platform support.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantName": { "type": "string", "maxLength": 80 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "priority": { "type": "string", "enum": ["LOW", "NORMAL", "URGENT"] },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "authorUid", "subject", "message", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "BlogPost": {
+      "title": "Store Blog Post",
+      "description": "Storefront editorial journal article managed in Store Admin Content CMS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "excerpt": { "type": "string", "maxLength": 400 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "coverImageUrl": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["PUBLISHED", "DRAFT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "title", "slug", "content", "status", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "Store Media Asset",
+      "description": "Reusable store media library asset URL categorized by folder.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "folder": { "type": "string", "enum": ["PRODUCTS", "BANNERS", "BLOG", "GENERAL"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "title", "url", "folder", "createdAt"]
+    },
+    "ProductReview": {
+      "title": "Customer Product Review",
+      "description": "Moderated customer star rating and review attached to a product (strictly zero PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "reviewerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reviewerCity": { "type": "string", "maxLength": 64 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "merchantReply": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "productId", "reviewerName", "rating", "comment", "status", "createdAt", "updatedAt"]
+    },
+    "FraudBlockRule": {
+      "title": "Fraud IP / Phone / Device Blocklist Rule",
+      "description": "PII-isolated blocklist entry synced to SHA-256 hashes on tenant fraudPublicConfig.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "blockType": { "type": "string", "enum": ["PHONE", "IP", "DEVICE"] },
+        "value": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "valueHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "hitCount": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "blockType", "value", "valueHash", "reason", "hitCount", "active", "createdAt", "updatedAt"]
+    },
+    "PlatformTutorial": {
+      "title": "Store Admin Video Tutorial",
+      "description": "Bilingual video guide managed by Super Admin for merchants.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "titleBn": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "enum": ["GETTING_STARTED", "ORDERS_COURIER", "MARKETING_PIXEL", "ACCOUNTS_ERP", "THEME_BUILDER"] },
+        "youtubeUrl": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "durationLabel": { "type": "string", "maxLength": 24 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "summaryBn": { "type": "string", "maxLength": 450 },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "youtubeUrl", "durationLabel", "summary", "active", "updatedAt"]
+    },
+    "PlatformChangelog": {
+      "title": "Platform Release Changelog",
+      "description": "Versioned release history and update highlights visible inside Store Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "releaseDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "titleBn": { "type": "string", "maxLength": 180 },
+        "highlights": { "type": "array" },
+        "category": { "type": "string", "enum": ["FEATURE", "IMPROVEMENT", "SECURITY"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "version", "releaseDate", "title", "highlights", "category", "active", "updatedAt"]
+    },
+    "ConnectionCheck": {
+      "title": "Firestore Startup Connection Check",
+      "description": "Used by testConnection() on startup.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      },
+      "required": ["ok"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Super Admin role authorization records."
+    },
+    "/platformSettings/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Landing CMS, global EN/BN fonts, and platform version settings."
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/Package" },
+      "description": "SaaS subscription tiers and included feature matrices."
+    },
+    "/features/{featureKey}": {
+      "schema": { "$ref": "#/entities/Feature" },
+      "description": "Dynamic feature registry for package gating and 1-click store unlocks."
+    },
+    "/customFonts/{fontId}": {
+      "schema": { "$ref": "#/entities/CustomFont" },
+      "description": "Custom English & Bangla fonts for platform and store usage."
+    },
+    "/themeTemplates/{themeId}": {
+      "schema": { "$ref": "#/entities/ThemeTemplate" },
+      "description": "Ready-made storefront themes managed by Super Admin."
+    },
+    "/themeBlocks/{blockId}": {
+      "schema": { "$ref": "#/entities/ThemeBlock" },
+      "description": "Modular Plug & Play storefront blocks (Header, Slider, Category, Product Card, Footer)."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Merchant store public configuration, slug, overrides, and storefront theme JSON."
+    },
+    "/tenants/{tenantId}/private/{secretDocId}": {
+      "schema": { "$ref": "#/entities/TenantPrivateSecrets" },
+      "description": "Isolated tenant secrets (courier/payment/CAPI keys) and owner PII."
+    },
+    "/tenants/{tenantId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Tenant multi-staff RBAC membership documents."
+    },
+    "/tenants/{tenantId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Tenant product categories."
+    },
+    "/tenants/{tenantId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Tenant product inventory with variants and cost/sale tracking."
+    },
+    "/tenants/{tenantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Tenant customer CRM & repeat-buyer metrics (PII isolated)."
+    },
+    "/tenants/{tenantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Tenant orders with immutable cost/sale snapshots & fraud scores (PII isolated)."
+    },
+    "/tenants/{tenantId}/incompleteOrders/{incompleteId}": {
+      "schema": { "$ref": "#/entities/IncompleteOrder" },
+      "description": "Abandoned checkout leads (PII isolated)."
+    },
+    "/tenants/{tenantId}/pixelIsolateEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/PixelIsolateEvent" },
+      "description": "Meta Pixel Isolate CAPI hold/dispatch outbox."
+    },
+    "/tenants/{tenantId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Stock movement audit ledger for V1/V2 inventory accounting."
+    },
+    "/tenants/{tenantId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Wholesale suppliers and payable due balances."
+    },
+    "/tenants/{tenantId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Direct stock purchases and supplier returns."
+    },
+    "/tenants/{tenantId}/requisitions/{requisitionId}": {
+      "schema": { "$ref": "#/entities/Requisition" },
+      "description": "Internal restock requisitions."
+    },
+    "/tenants/{tenantId}/damages/{damageId}": {
+      "schema": { "$ref": "#/entities/DamageRecord" },
+      "description": "Damaged inventory write-off records."
+    },
+    "/tenants/{tenantId}/accountWallets/{walletId}": {
+      "schema": { "$ref": "#/entities/AccountWallet" },
+      "description": "Store Cash, Bank, bKash, and Nagad financial wallets."
+    },
+    "/tenants/{tenantId}/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Immutable financial accounting and expense ledger entries."
+    },
+    "/tenants/{tenantId}/landingPages/{pageId}": {
+      "schema": { "$ref": "#/entities/LandingPage" },
+      "description": "High-converting product campaign landing pages."
+    },
+    "/tenants/{tenantId}/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/StoreOffer" },
+      "description": "Storewide promo codes and flash offer campaigns."
+    },
+    "/tenants/{tenantId}/blogs/{blogId}": {
+      "schema": { "$ref": "#/entities/BlogPost" },
+      "description": "Storefront editorial blog articles."
+    },
+    "/tenants/{tenantId}/mediaAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Reusable store media library assets."
+    },
+    "/tenants/{tenantId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProductReview" },
+      "description": "Customer product star ratings and moderated reviews."
+    },
+    "/tenants/{tenantId}/fraudBlocks/{blockId}": {
+      "schema": { "$ref": "#/entities/FraudBlockRule" },
+      "description": "PII-isolated blocked phone numbers, IPs, and device fingerprints."
+    },
+    "/tenants/{tenantId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/TenantNotification" },
+      "description": "Store admin notification inbox."
+    },
+    "/tutorials/{tutorialId}": {
+      "schema": { "$ref": "#/entities/PlatformTutorial" },
+      "description": "Bilingual Store Admin video tutorial library."
+    },
+    "/changelogs/{changelogId}": {
+      "schema": { "$ref": "#/entities/PlatformChangelog" },
+      "description": "Platform release changelog timeline."
+    },
+    "/subscriptionRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/SubscriptionRequest" },
+      "description": "Hybrid auto & manual TrxID billing unlock queue."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Merchant support tickets and admin responses."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionCheck" },
+      "description": "Startup Firestore connection validation doc."
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Ecomsentrix — Multi-Tenant BD E-Commerce SaaS & ERP",
+  "short_name": "Ecomsentrix",
+  "description": "Multi-tenant Bangladesh E-Commerce SaaS with Store Admin PWA, Live Fraud Checker, Meta Pixel Isolate, and Plug & Play Storefronts.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#18181b",
+  "background_color": "#fafafa",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

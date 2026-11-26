@@ -1,0 +1,11 @@
+আমি তোমার `BD_SAAS_ARCHITECTURE_PROPOSAL.md` অন্য একজন সিনিয়র আর্কিটেক্টকে দিয়ে রিভিউ করিয়েছি। আর্কিটেকচার ও টেক স্ট্যাক (Angular 21 SSR + Tailwind v4 + Express + Postgres/Drizzle + Tenant Isolation) দারুণ হয়েছে, তবে কাজের আগে নিচের ৫টি সংশোধনী আমাদের প্রোটোকলে যোগ করতে হবে:
+
+1. **Scope Cut (Realistic V1 vs V2):** ২৪–৪৮ ঘণ্টায় ২৫–৩০টি ERP মডিউল + ১০টি স্টোরফ্রন্ট টেমপ্লেট + Landing Page Builder + ePBX/Bizmation একবারে না করে, আমরা ২ ধাপে যাব:
+   - **V1 (First 24–48h):** Core Multi-Tenant (Subdomain + Custom Domain ready), Super Admin (Packages + Feature Gating + Overrides), Store Admin Core (Dashboard, Products, Categories, Orders Pipeline, Live Fraud Checker Proxy, Meta Pixel Isolate + CAPI, Payment Settings + Notifications), এবং **২টি হাই-কনভার্টিং BD Storefront Template** + safe PWA।
+   - **V2 (Post-Launch):** Suppliers, Requisition, Stock Adjustment, Damage, Landing Page Builder, বাকি টেমপ্লেট, ePBX, Bizmation।
+2. **Hard Tenant Isolation:** Drizzle-এ শুধু middleware যথেষ্ট নয়—প্রতিটি টেবিলে বাধ্যতামূলক tenant-scoped repository helper (অথবা Postgres RLS) ও tenant-leak test থাকতে হবে।
+3. **CAPI Outbox + Encrypted Secrets:** Meta CAPI Token ও Payment Gateway credentials ডাটাবেজে AES-256 এনক্রিপ্ট করে রাখতে হবে, এবং CAPI ডিসপ্যাচের জন্য DB-backed retry/outbox থাকতে হবে।
+4. **DRY Templates + `@angular/cdk`:** ১০টি টেমপ্লেটে Checkout/Cart/Fraud/Pixel কপি না করে ১টি শেয়ার্ড ইঞ্জিন + শুধু প্রেজেন্টেশনাল থিম-শেল বানাতে হবে; এবং Modal/Drawer/Overlay-এর জন্য `@angular/cdk` ব্যবহার করে UI বিল্ড দ্রুত ও SSR-safe করতে হবে।
+5. **Safe PWA Caching:** Multi-tenant SSR + checkout + `/api/v1/*` যেন কখনোই `ngsw`-এ ভুল করে ক্যাশ না হয়।
+
+এই V1-First রিয়েলিস্টিক স্কোপে রাজি থাকলে আমাদের V1 `schema.ts` এবং Phase 1-এর এন্ট্রি প্ল্যান লক করো।
