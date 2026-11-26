@@ -14,8 +14,7 @@ interface OverviewKpiCard {
   value: string;
   sub: string;
   icon: string;
-  iconBg: string;
-  iconTone: string;
+  gradientClass: string;
   route: string;
 }
 
@@ -59,14 +58,14 @@ function toTimestampMs(val: unknown): number | null {
     <div class="space-y-6">
       <!-- Mobile Dismissible Active Package Strip (< lg) -->
       @if (!packageBannerHidden() && saas.activeTenant(); as t) {
-        <div class="lg:hidden flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-white">
+        <div class="gradient-brand lg:hidden flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-white shadow-xs">
           <a routerLink="/admin/settings/all-settings" class="flex items-center gap-3 min-w-0">
-            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 shrink-0">
-              <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-amber-300">diamond</mat-icon>
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 shrink-0">
+              <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-white">diamond</mat-icon>
             </span>
             <div class="min-w-0">
               <p class="text-xs font-bold truncate">{{ t.packageName || t.packageId }} Package</p>
-              <p class="text-[11px] text-zinc-300 tabular-nums">
+              <p class="text-[11px] text-white/85 tabular-nums">
                 {{ t.subscriptionDaysLeft ?? 14 }} {{ i18n.bi('days left', 'দিন বাকি') }}
               </p>
             </div>
@@ -74,7 +73,7 @@ function toTimestampMs(val: unknown): number | null {
           <button
             type="button"
             (click)="packageBannerHidden.set(true)"
-            class="text-[11px] font-medium text-zinc-300 underline underline-offset-2 hover:text-white shrink-0"
+            class="text-[11px] font-medium text-white/85 underline underline-offset-2 hover:text-white shrink-0"
           >
             {{ i18n.bi('Hide', 'লুকান') }}
           </button>
@@ -84,18 +83,18 @@ function toTimestampMs(val: unknown): number | null {
       <!-- Page Toolbar -->
       <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">{{ i18n.t('dash.title') }}</h1>
-          <p class="text-xs text-zinc-500">{{ i18n.t('dash.subtitle') }} {{ saas.activeTenant()?.name }}</p>
+          <h1 class="text-xl font-bold tracking-tight text-slate-950">{{ i18n.t('dash.title') }}</h1>
+          <p class="text-xs text-slate-500">{{ i18n.t('dash.subtitle') }} {{ saas.activeTenant()?.name }}</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <div class="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-1">
+          <div class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/80 p-1">
             @for (r of ranges; track r.id) {
               <button
                 type="button"
                 (click)="dateRange.set(r.id)"
                 class="rounded-md px-2.5 sm:px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap"
-                [class]="dateRange() === r.id ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-600 hover:text-zinc-950'"
+                [class]="dateRange() === r.id ? 'bg-white text-[#032679] font-semibold shadow-xs' : 'text-slate-600 hover:text-slate-950'"
               >
                 {{ i18n.t(r.labelKey) }}
               </button>
@@ -104,17 +103,17 @@ function toTimestampMs(val: unknown): number | null {
 
           <a
             routerLink="/admin/support"
-            class="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 whitespace-nowrap"
+            class="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
           >
-            <mat-icon class="!text-[15px] !w-4 !h-4 text-zinc-600">support_agent</mat-icon>
+            <mat-icon class="!text-[15px] !w-4 !h-4 text-[#f37700]">support_agent</mat-icon>
             <span>{{ i18n.bi('Support', 'সাপোর্ট') }}</span>
           </a>
         </div>
       </div>
 
-      <!-- A-TO-Z OVERVIEW KPI CARDS (Mobile shows 6 -> Desktop shows 10 -> "See More" reveals all 24) -->
+      <!-- DROPGX VIBRANT GRADIENT KPI CARDS (Mobile shows 6 -> Desktop shows 10 -> "See More" reveals all 24) -->
       <section aria-label="Store A to Z Overview">
-        <div class="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-5">
+        <div class="grid grid-cols-2 gap-3.5 sm:gap-4 lg:grid-cols-5">
           @for (card of allOverviewCards(); track card.id; let idx = $index) {
             <a
               [routerLink]="card.route"
@@ -124,23 +123,30 @@ function toTimestampMs(val: unknown): number | null {
                   : idx < 10
                     ? 'hidden lg:flex '
                     : 'hidden ') +
-                'flex-col justify-between rounded-xl border border-zinc-200 bg-white p-3.5 sm:p-4 transition-colors hover:border-zinc-400 group'
+                'metric-card ' +
+                card.gradientClass +
+                ' text-white shadow-sm group'
               "
             >
-              <div class="flex items-start justify-between gap-2">
-                <span class="text-[11px] sm:text-xs font-medium text-zinc-600 leading-snug group-hover:text-zinc-950">
-                  {{ card.label }}
-                </span>
-                <span [class]="'flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200/70 shrink-0 ' + card.iconBg">
-                  <mat-icon class="!text-[16px] !w-4 !h-4" [class]="card.iconTone">{{ card.icon }}</mat-icon>
+              <div class="card-bg-circle"></div>
+
+              <div class="relative z-10 flex items-center justify-between gap-2">
+                <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 shrink-0">
+                  <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-white">{{ card.icon }}</mat-icon>
                 </span>
               </div>
-              <p class="mt-2.5 font-mono text-lg sm:text-xl font-bold tracking-tight text-zinc-950 tabular-nums truncate">
-                {{ card.value }}
-              </p>
-              <p class="mt-1 font-mono text-[11px] text-zinc-500 tabular-nums truncate">
-                {{ card.sub }}
-              </p>
+
+              <div class="relative z-10 mt-1">
+                <p class="text-[11px] sm:text-xs font-medium text-white/90 leading-tight truncate">
+                  {{ card.label }}
+                </p>
+                <p class="mt-0.5 font-mono text-lg sm:text-xl font-bold tracking-tight text-white tabular-nums leading-tight truncate">
+                  {{ card.value }}
+                </p>
+                <p class="mt-0.5 font-mono text-[10px] sm:text-[11px] text-white/80 tabular-nums leading-tight truncate">
+                  {{ card.sub }}
+                </p>
+              </div>
             </a>
           }
         </div>
@@ -150,7 +156,7 @@ function toTimestampMs(val: unknown): number | null {
           <button
             type="button"
             (click)="showAllOverview.set(!showAllOverview())"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-100 hover:border-zinc-300 transition-colors"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-5 py-2 text-xs font-semibold text-[#032679] hover:border-[#032679]/40 hover:bg-blue-50/40 transition-colors"
           >
             <span>
               {{ showAllOverview()
@@ -167,22 +173,22 @@ function toTimestampMs(val: unknown): number | null {
       <!-- ANALYTICS ROW: Profit & Sales Revenue Chart + Sales by Category Donut -->
       <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <!-- Profit & Sales Revenue Bar Chart -->
-        <div class="lg:col-span-7 rounded-xl border border-zinc-200 bg-white p-5 flex flex-col justify-between">
+        <div class="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 flex flex-col justify-between shadow-xs">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-sm font-bold text-zinc-950">{{ i18n.bi('Profit and Sales Revenue', 'লাভ ও বিক্রয় অ্যানালিটিক্স') }}</h2>
-              <p class="text-[11px] text-zinc-500">
+              <h2 class="text-sm font-bold text-slate-950">{{ i18n.bi('Profit and Sales Revenue', 'লাভ ও বিক্রয় অ্যানালিটিক্স') }}</h2>
+              <p class="text-[11px] text-slate-500">
                 {{ i18n.bi('Valid order sales compared against estimated gross profit', 'বিক্রয় রাজস্ব ও আনুমানিক গ্রস লাভের তুলনামূলক চিত্র') }}
               </p>
             </div>
 
-            <div class="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 p-1">
+            <div class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
               @for (p of chartPeriods; track p.id) {
                 <button
                   type="button"
                   (click)="chartPeriod.set(p.id)"
                   class="rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap"
-                  [class]="chartPeriod() === p.id ? 'bg-white text-zinc-950 shadow-xs font-semibold' : 'text-zinc-600 hover:text-zinc-950'"
+                  [class]="chartPeriod() === p.id ? 'bg-white text-[#032679] shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-950'"
                 >
                   {{ i18n.bi(p.en, p.bn) }}
                 </button>
@@ -191,23 +197,23 @@ function toTimestampMs(val: unknown): number | null {
           </div>
 
           <div class="mt-5">
-            <div class="flex items-center justify-end gap-4 text-[11px] text-zinc-600 mb-3">
+            <div class="flex items-center justify-end gap-4 text-[11px] text-slate-600 mb-3">
               <span class="inline-flex items-center gap-1.5">
-                <span class="h-2.5 w-2.5 rounded-xs bg-zinc-950"></span>
+                <span class="h-2.5 w-2.5 rounded-xs bg-[#032679]"></span>
                 <span>{{ i18n.bi('Sales Revenue', 'বিক্রয়') }}</span>
               </span>
               <span class="inline-flex items-center gap-1.5">
-                <span class="h-2.5 w-2.5 rounded-xs bg-emerald-600"></span>
+                <span class="h-2.5 w-2.5 rounded-xs bg-[#f37700]"></span>
                 <span>{{ i18n.bi('Est. Profit', 'লাভ') }}</span>
               </span>
             </div>
 
-            <div class="relative h-52 flex items-end gap-2 sm:gap-3 border-b border-l border-zinc-200 px-3 pt-4 pb-1">
+            <div class="relative h-52 flex items-end gap-2 sm:gap-3 border-b border-l border-slate-200 px-3 pt-4 pb-1">
               <!-- Y-Axis Reference Markers -->
-              <span class="pointer-events-none absolute top-2 left-2 font-mono text-[10px] text-zinc-400 tabular-nums">
+              <span class="pointer-events-none absolute top-2 left-2 font-mono text-[10px] text-slate-400 tabular-nums">
                 ৳{{ chartMaxValue() | number }}
               </span>
-              <span class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 font-mono text-[10px] text-zinc-400 tabular-nums">
+              <span class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 font-mono text-[10px] text-slate-400 tabular-nums">
                 ৳{{ (chartMaxValue() / 2) | number:'1.0-0' }}
               </span>
 
@@ -215,12 +221,12 @@ function toTimestampMs(val: unknown): number | null {
                 <div class="flex-1 h-full flex flex-col justify-end items-center gap-1 group min-w-0">
                   <div class="w-full max-w-[38px] h-full flex items-end justify-center gap-1">
                     <div
-                      class="w-1/2 rounded-t bg-zinc-950 transition-all duration-300 group-hover:bg-zinc-700"
+                      class="w-1/2 rounded-t bg-[#032679] transition-all duration-300 group-hover:opacity-85"
                       [style.height.%]="pt.revHeightPct"
                       [title]="pt.label + ' Sales: ৳' + pt.revenue"
                     ></div>
                     <div
-                      class="w-1/2 rounded-t bg-emerald-600 transition-all duration-300 group-hover:bg-emerald-500"
+                      class="w-1/2 rounded-t bg-[#f37700] transition-all duration-300 group-hover:opacity-85"
                       [style.height.%]="pt.profHeightPct"
                       [title]="pt.label + ' Profit: ৳' + pt.profit"
                     ></div>
@@ -232,35 +238,35 @@ function toTimestampMs(val: unknown): number | null {
             <!-- X-Axis Labels -->
             <div class="mt-2 flex items-center gap-2 sm:gap-3 px-3">
               @for (pt of revenueChartBars(); track pt.label) {
-                <span class="flex-1 text-center font-mono text-[10px] text-zinc-500 truncate">{{ pt.label }}</span>
+                <span class="flex-1 text-center font-mono text-[10px] text-slate-500 truncate">{{ pt.label }}</span>
               }
             </div>
           </div>
 
-          <div class="mt-4 pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <span class="text-zinc-500">
+          <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span class="text-slate-500">
               {{ i18n.bi('Period Revenue', 'এই সময়ের বিক্রয়') }}:
-              <strong class="font-mono text-zinc-950 tabular-nums">৳{{ periodTotals().revenue | number }}</strong>
+              <strong class="font-mono text-[#032679] tabular-nums">৳{{ periodTotals().revenue | number }}</strong>
             </span>
-            <span class="text-zinc-500">
+            <span class="text-slate-500">
               {{ i18n.bi('Est. Gross Profit', 'আনুমানিক লাভ') }}:
-              <strong class="font-mono text-emerald-700 tabular-nums">৳{{ periodTotals().profit | number }}</strong>
+              <strong class="font-mono text-[#f37700] tabular-nums">৳{{ periodTotals().profit | number }}</strong>
             </span>
-            <span class="text-zinc-500">
+            <span class="text-slate-500">
               {{ i18n.bi('Avg Order Value', 'গড় অর্ডার মূল্য') }}:
-              <strong class="font-mono text-zinc-950 tabular-nums">৳{{ periodTotals().aov | number:'1.0-0' }}</strong>
+              <strong class="font-mono text-slate-950 tabular-nums">৳{{ periodTotals().aov | number:'1.0-0' }}</strong>
             </span>
           </div>
         </div>
 
         <!-- Sales by Category Donut Ring -->
-        <div class="lg:col-span-5 rounded-xl border border-zinc-200 bg-white p-5 flex flex-col justify-between">
+        <div class="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 flex flex-col justify-between shadow-xs">
           <div class="flex items-center justify-between">
             <div>
-              <h2 class="text-sm font-bold text-zinc-950">{{ i18n.bi('Catalog & Sales by Category', 'ক্যাটাগরি ভিত্তিক পণ্য বিশ্লেষণ') }}</h2>
-              <p class="text-[11px] text-zinc-500">{{ i18n.bi('Distribution of catalog SKUs', 'ক্যাটাগরি অনুযায়ী পণ্যের ভাগ') }}</p>
+              <h2 class="text-sm font-bold text-slate-950">{{ i18n.bi('Catalog & Sales by Category', 'ক্যাটাগরি ভিত্তিক পণ্য বিশ্লেষণ') }}</h2>
+              <p class="text-[11px] text-slate-500">{{ i18n.bi('Distribution of catalog SKUs', 'ক্যাটাগরি অনুযায়ী পণ্যের ভাগ') }}</p>
             </div>
-            <a routerLink="/admin/catalog" class="text-xs font-medium text-zinc-700 hover:text-zinc-950 whitespace-nowrap">
+            <a routerLink="/admin/catalog" class="text-xs font-semibold text-[#032679] hover:text-[#f37700] whitespace-nowrap">
               {{ i18n.t('dash.manage') }}
             </a>
           </div>
@@ -274,7 +280,7 @@ function toTimestampMs(val: unknown): number | null {
                   cy="60"
                   r="46"
                   fill="none"
-                  stroke="#f4f4f5"
+                  stroke="#f1f5f9"
                   stroke-width="16"
                 />
                 @for (slice of categorySlices(); track slice.name) {
@@ -291,23 +297,23 @@ function toTimestampMs(val: unknown): number | null {
                 }
               </svg>
               <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span class="font-mono text-2xl font-bold text-zinc-950 tabular-nums">{{ tenantAdmin.products().length }}</span>
-                <span class="text-[10px] font-medium text-zinc-500">{{ i18n.bi('Total Products', 'মোট পণ্য') }}</span>
+                <span class="font-mono text-2xl font-bold text-slate-950 tabular-nums">{{ tenantAdmin.products().length }}</span>
+                <span class="text-[10px] font-medium text-slate-500">{{ i18n.bi('Total Products', 'মোট পণ্য') }}</span>
               </div>
             </div>
 
             <!-- Legend -->
             <div class="flex-1 w-full space-y-2 text-xs">
               @if (categorySlices().length === 0) {
-                <p class="text-zinc-500">{{ i18n.bi('Add products to view category breakdown.', 'ক্যাটাগরি অ্যানালিটিক্স দেখতে পণ্য যোগ করুন।') }}</p>
+                <p class="text-slate-500">{{ i18n.bi('Add products to view category breakdown.', 'ক্যাটাগরি অ্যানালিটিক্স দেখতে পণ্য যোগ করুন।') }}</p>
               } @else {
                 @for (slice of categorySlices(); track slice.name) {
                   <div class="flex items-center justify-between gap-2">
                     <span class="inline-flex items-center gap-2 min-w-0">
                       <span class="h-2.5 w-2.5 rounded-xs shrink-0" [style.background-color]="slice.color"></span>
-                      <span class="truncate font-medium text-zinc-700">{{ slice.name }}</span>
+                      <span class="truncate font-medium text-slate-700">{{ slice.name }}</span>
                     </span>
-                    <span class="font-mono text-[11px] text-zinc-600 tabular-nums shrink-0">{{ slice.count }} ({{ slice.pct }}%)</span>
+                    <span class="font-mono text-[11px] text-slate-600 tabular-nums shrink-0">{{ slice.count }} ({{ slice.pct }}%)</span>
                   </div>
                 }
               }
@@ -318,23 +324,23 @@ function toTimestampMs(val: unknown): number | null {
 
       <!-- Order Volume Mix & Top Catalog Items -->
       <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div class="lg:col-span-7 rounded-xl border border-zinc-200 bg-white p-5">
+        <div class="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div class="flex items-center justify-between">
             <div>
-              <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.t('dash.vol_title') }}</h2>
-              <p class="text-xs text-zinc-500">{{ i18n.t('dash.vol_sub') }}</p>
+              <h2 class="text-sm font-bold text-slate-950">{{ i18n.t('dash.vol_title') }}</h2>
+              <p class="text-xs text-slate-500">{{ i18n.t('dash.vol_sub') }}</p>
             </div>
-            <a routerLink="/admin/orders" class="text-xs font-medium text-zinc-700 hover:text-zinc-950 whitespace-nowrap">{{ i18n.t('dash.view_orders') }}</a>
+            <a routerLink="/admin/orders" class="text-xs font-semibold text-[#032679] hover:text-[#f37700] whitespace-nowrap">{{ i18n.t('dash.view_orders') }}</a>
           </div>
 
           <div class="mt-6 space-y-3">
             @for (bar of statusBreakdown(); track bar.label) {
               <div class="space-y-1 text-xs">
                 <div class="flex justify-between">
-                  <span class="font-medium text-zinc-700">{{ bar.label }}</span>
-                  <span class="font-mono text-zinc-600 tabular-nums">{{ bar.count }} · ৳{{ bar.total | number }}</span>
+                  <span class="font-medium text-slate-700">{{ bar.label }}</span>
+                  <span class="font-mono text-slate-600 tabular-nums">{{ bar.count }} · ৳{{ bar.total | number }}</span>
                 </div>
-                <div class="h-2 w-full overflow-hidden rounded bg-zinc-100">
+                <div class="h-2 w-full overflow-hidden rounded bg-slate-100">
                   <div class="h-full transition-all duration-300" [class]="bar.color" [style.width.%]="bar.pct"></div>
                 </div>
               </div>
@@ -342,16 +348,16 @@ function toTimestampMs(val: unknown): number | null {
           </div>
         </div>
 
-        <div class="lg:col-span-5 rounded-xl border border-zinc-200 bg-white p-5">
+        <div class="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.t('dash.top_items') }}</h2>
-            <a routerLink="/admin/products" class="text-xs font-medium text-zinc-700 hover:text-zinc-950 whitespace-nowrap">{{ i18n.t('dash.manage') }}</a>
+            <h2 class="text-sm font-bold text-slate-950">{{ i18n.t('dash.top_items') }}</h2>
+            <a routerLink="/admin/products" class="text-xs font-semibold text-[#032679] hover:text-[#f37700] whitespace-nowrap">{{ i18n.t('dash.manage') }}</a>
           </div>
 
           @if (tenantAdmin.products().length === 0) {
-            <p class="mt-4 text-xs text-zinc-500">{{ i18n.bi('No products yet. Add your first product in Products.', 'এখনও কোনো পণ্য নেই। পণ্যে গিয়ে প্রথম পণ্য যোগ করুন।') }}</p>
+            <p class="mt-4 text-xs text-slate-500">{{ i18n.bi('No products yet. Add your first product in Products.', 'এখনও কোনো পণ্য নেই। পণ্যে গিয়ে প্রথম পণ্য যোগ করুন।') }}</p>
           } @else {
-            <div class="mt-4 divide-y divide-zinc-100">
+            <div class="mt-4 divide-y divide-slate-100">
               @for (p of tenantAdmin.products().slice(0, 4); track p.id) {
                 <div class="flex items-center justify-between gap-3 py-2.5 text-xs">
                   <div class="flex items-center gap-3 min-w-0">
@@ -359,14 +365,14 @@ function toTimestampMs(val: unknown): number | null {
                       [src]="p.desktopImage || '/src/assets/images/product_panjabi_navy_1795042507249.jpg'"
                       [alt]="p.name"
                       referrerpolicy="no-referrer"
-                      class="h-10 w-10 rounded-lg border border-zinc-200 object-cover shrink-0"
+                      class="h-10 w-10 rounded-lg border border-slate-200 object-cover shrink-0"
                     />
                     <div class="min-w-0">
-                      <p class="font-medium text-zinc-950 truncate">{{ p.name }}</p>
-                      <p class="font-mono text-[11px] text-zinc-500">{{ i18n.bi('Stock', 'স্টক') }}: {{ p.stockQty }} · {{ i18n.bi('Cost', 'ক্রয়') }}: ৳{{ p.purchaseCost }}</p>
+                      <p class="font-semibold text-slate-950 truncate">{{ p.name }}</p>
+                      <p class="font-mono text-[11px] text-slate-500">{{ i18n.bi('Stock', 'স্টক') }}: {{ p.stockQty }} · {{ i18n.bi('Cost', 'ক্রয়') }}: ৳{{ p.purchaseCost }}</p>
                     </div>
                   </div>
-                  <span class="font-mono font-semibold text-zinc-950 tabular-nums shrink-0">৳{{ p.salePrice | number }}</span>
+                  <span class="font-mono font-bold text-[#032679] tabular-nums shrink-0">৳{{ p.salePrice | number }}</span>
                 </div>
               }
             </div>
@@ -375,42 +381,42 @@ function toTimestampMs(val: unknown): number | null {
       </div>
 
       <!-- Recent Orders Snapshot -->
-      <div class="rounded-xl border border-zinc-200 bg-white overflow-hidden">
-        <div class="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5">
-          <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.t('dash.recent_orders') }}</h2>
-          <a routerLink="/admin/orders" class="text-xs font-medium text-zinc-700 hover:text-zinc-950 whitespace-nowrap">{{ i18n.t('dash.manage_all') }}</a>
+      <div class="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+        <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 class="text-sm font-bold text-slate-950">{{ i18n.t('dash.recent_orders') }}</h2>
+          <a routerLink="/admin/orders" class="text-xs font-semibold text-[#032679] hover:text-[#f37700] whitespace-nowrap">{{ i18n.t('dash.manage_all') }}</a>
         </div>
         @if (filteredOrders().length === 0) {
-          <div class="p-6 text-center text-xs text-zinc-500">
+          <div class="p-6 text-center text-xs text-slate-500">
             {{ i18n.bi('No orders in this date filter yet. Share your storefront link to start receiving orders.', 'এই সময়ে এখনও কোনো অর্ডার নেই। স্টোরফ্রন্ট লিংক শেয়ার করে অর্ডার গ্রহণ শুরু করুন।') }}
           </div>
         } @else {
           <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="border-b border-zinc-200 bg-zinc-50 text-zinc-500">
+            <table class="data-table">
+              <thead>
                 <tr>
-                  <th class="px-5 py-2.5">{{ i18n.bi('Order ID', 'অর্ডার আইডি') }}</th>
-                  <th class="px-4 py-2.5">{{ i18n.bi('Customer', 'কাস্টমার') }}</th>
-                  <th class="px-4 py-2.5">{{ i18n.bi('Fraud Rate', 'ফ্রড রেট') }}</th>
-                  <th class="px-4 py-2.5">{{ i18n.bi('Payment', 'পেমেন্ট') }}</th>
-                  <th class="px-4 py-2.5">{{ i18n.bi('Status', 'স্ট্যাটাস') }}</th>
-                  <th class="px-5 py-2.5 text-right">{{ i18n.bi('Grand Total', 'সর্বমোট') }}</th>
+                  <th>{{ i18n.bi('Order ID', 'অর্ডার আইডি') }}</th>
+                  <th>{{ i18n.bi('Customer', 'কাস্টমার') }}</th>
+                  <th>{{ i18n.bi('Fraud Rate', 'ফ্রড রেট') }}</th>
+                  <th>{{ i18n.bi('Payment', 'পেমেন্ট') }}</th>
+                  <th>{{ i18n.bi('Status', 'স্ট্যাটাস') }}</th>
+                  <th class="!text-right">{{ i18n.bi('Grand Total', 'সর্বমোট') }}</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-zinc-100">
+              <tbody>
                 @for (ord of filteredOrders().slice(0, 6); track ord.id) {
-                  <tr class="hover:bg-zinc-50">
-                    <td class="px-5 py-3 font-mono font-semibold text-zinc-950">{{ ord.orderNumber }}</td>
-                    <td class="px-4 py-3">
-                      <p class="font-medium text-zinc-950">{{ ord.customerName }}</p>
-                      <p class="font-mono text-[11px] text-zinc-500">{{ ord.customerPhone }}</p>
+                  <tr>
+                    <td class="font-mono font-bold text-[#032679]">{{ ord.orderNumber }}</td>
+                    <td>
+                      <p class="font-semibold text-slate-950">{{ ord.customerName }}</p>
+                      <p class="font-mono text-[11px] text-slate-500">{{ ord.customerPhone }}</p>
                     </td>
-                    <td class="px-4 py-3 font-mono tabular-nums" [class]="(ord.fraudSuccessRate ?? 100) < 65 ? 'text-red-600 font-semibold' : 'text-emerald-700'">
+                    <td class="font-mono tabular-nums" [class]="(ord.fraudSuccessRate ?? 100) < 65 ? 'text-red-600 font-semibold' : 'text-emerald-700 font-semibold'">
                       {{ ord.fraudSuccessRate ?? 100 }}%
                     </td>
-                    <td class="px-4 py-3 font-mono text-zinc-600">{{ ord.paymentMethod }} · {{ ord.paymentStatus }}</td>
-                    <td class="px-4 py-3 font-medium text-zinc-900">{{ ord.orderStatus }}</td>
-                    <td class="px-5 py-3 text-right font-mono font-semibold tabular-nums">৳{{ ord.grandTotal | number }}</td>
+                    <td class="font-mono text-slate-600">{{ ord.paymentMethod }} · {{ ord.paymentStatus }}</td>
+                    <td class="font-semibold text-slate-900">{{ ord.orderStatus }}</td>
+                    <td class="text-right font-mono font-bold tabular-nums">৳{{ ord.grandTotal | number }}</td>
                   </tr>
                 }
               </tbody>
@@ -550,8 +556,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(orders)),
         sub: this.i18n.bi('All statuses in range', 'এই সময়ের মোট অর্ডার'),
         icon: 'shopping_bag',
-        iconBg: 'bg-sky-50',
-        iconTone: 'text-sky-600',
+        gradientClass: 'gradient-info',
         route: '/admin/orders',
       },
       {
@@ -560,8 +565,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(courierList)),
         sub: this.i18n.bi('In transit parcels', 'কুরিয়ারে চলমান পার্সেল'),
         icon: 'local_shipping',
-        iconBg: 'bg-pink-50',
-        iconTone: 'text-pink-600',
+        gradientClass: 'gradient-pink',
         route: '/admin/orders',
       },
       {
@@ -570,8 +574,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(confirmedList)),
         sub: this.i18n.bi('Ready to pack & ship', 'ডেলিভারির জন্য প্রস্তুত'),
         icon: 'check_circle',
-        iconBg: 'bg-emerald-50',
-        iconTone: 'text-emerald-600',
+        gradientClass: 'gradient-success',
         route: '/admin/orders',
       },
       {
@@ -580,8 +583,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(pendingList)),
         sub: this.i18n.bi('Awaiting confirmation', 'কনফার্মের অপেক্ষায়'),
         icon: 'schedule',
-        iconBg: 'bg-indigo-50',
-        iconTone: 'text-indigo-600',
+        gradientClass: 'gradient-navy',
         route: '/admin/orders',
       },
       {
@@ -590,8 +592,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(cancelledList)),
         sub: `${cancelPct}% ${this.i18n.bi('Cancel Rate', 'বাতিলের হার')}`,
         icon: 'cancel',
-        iconBg: 'bg-red-50',
-        iconTone: 'text-red-600',
+        gradientClass: 'gradient-danger',
         route: '/admin/orders',
       },
       {
@@ -600,19 +601,17 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(holdList)),
         sub: this.i18n.bi('Follow-up required', 'ফলো-আপ প্রয়োজন'),
         icon: 'pause_circle',
-        iconBg: 'bg-amber-50',
-        iconTone: 'text-amber-600',
+        gradientClass: 'gradient-tangerine',
         route: '/admin/orders',
       },
-      // --- CARDS 7..10 (Hidden on Mobile behind See More; Visible initially on Desktop 5-col x 2 rows) ---
+      // --- CARDS 7..10 (Desktop 5-col x 2 rows) ---
       {
         id: 'delivered_orders',
         label: this.i18n.bi('Delivered Orders', 'ডেলিভার্ড অর্ডার') + ': ' + deliveredList.length,
         value: fmt(sumGrand(deliveredList)),
         sub: this.i18n.bi('Completed COD / Paid', 'সফল ডেলিভারি'),
         icon: 'verified',
-        iconBg: 'bg-violet-50',
-        iconTone: 'text-violet-600',
+        gradientClass: 'gradient-purple',
         route: '/admin/orders',
       },
       {
@@ -621,8 +620,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(readList)),
         sub: this.i18n.bi('Reviewed by team', 'টিম দ্বারা দেখা হয়েছে'),
         icon: 'mark_email_read',
-        iconBg: 'bg-cyan-50',
-        iconTone: 'text-cyan-700',
+        gradientClass: 'gradient-ocean',
         route: '/admin/orders',
       },
       {
@@ -631,8 +629,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(unreadList)),
         sub: this.i18n.bi('New unreviewed orders', 'নতুন অদেখা অর্ডার'),
         icon: 'mark_email_unread',
-        iconBg: 'bg-orange-50',
-        iconTone: 'text-orange-600',
+        gradientClass: 'gradient-sunset',
         route: '/admin/orders',
       },
       {
@@ -641,19 +638,17 @@ export class AdminDashboardPage {
         value: String(lowStockList.length),
         sub: this.i18n.bi('SKUs need restock', 'পণ্য স্টক কম'),
         icon: 'warning_amber',
-        iconBg: 'bg-slate-100',
-        iconTone: 'text-slate-700',
+        gradientClass: 'gradient-slate',
         route: '/admin/stock-adjustment',
       },
-      // --- EXPANDED CARDS 11..24 (See More reveals full A-to-Z store overview) ---
+      // --- EXPANDED CARDS 11..24 ---
       {
         id: 'return_orders',
         label: this.i18n.bi('Return Orders', 'রিটার্ন অর্ডার') + ': ' + returnList.length,
         value: fmt(sumGrand(returnList)),
         sub: `${returnPct}% ${this.i18n.bi('Return Rate', 'রিটার্ন হার')}`,
         icon: 'assignment_return',
-        iconBg: 'bg-slate-100',
-        iconTone: 'text-slate-700',
+        gradientClass: 'gradient-slate',
         route: '/admin/orders',
       },
       {
@@ -662,8 +657,7 @@ export class AdminDashboardPage {
         value: fmt(abandonedTotal),
         sub: this.i18n.bi('Recoverable phone leads', 'রিকভারিযোগ্য লিড'),
         icon: 'remove_shopping_cart',
-        iconBg: 'bg-amber-50',
-        iconTone: 'text-amber-700',
+        gradientClass: 'gradient-warning',
         route: '/admin/orders/incomplete',
       },
       {
@@ -672,8 +666,7 @@ export class AdminDashboardPage {
         value: fmt(sumGrand(allOrders)),
         sub: this.i18n.bi('Lifetime order volume', 'সর্বকালীন মোট বিক্রয়'),
         icon: 'receipt_long',
-        iconBg: 'bg-teal-50',
-        iconTone: 'text-teal-700',
+        gradientClass: 'gradient-navy',
         route: '/admin/orders',
       },
       {
@@ -682,8 +675,7 @@ export class AdminDashboardPage {
         value: String(products.length),
         sub: `${this.i18n.bi('Live', 'লাইভ')}: ${activeProdCount} SKUs`,
         icon: 'inventory_2',
-        iconBg: 'bg-amber-50',
-        iconTone: 'text-amber-600',
+        gradientClass: 'gradient-tangerine',
         route: '/admin/products',
       },
       {
@@ -692,8 +684,7 @@ export class AdminDashboardPage {
         value: fmt(this.tenantErp.assetCostValuationBdt()),
         sub: `${this.i18n.bi('Active', 'সক্রিয়')}: ${activeProdCount} SKUs`,
         icon: 'payments',
-        iconBg: 'bg-fuchsia-50',
-        iconTone: 'text-fuchsia-700',
+        gradientClass: 'gradient-primary',
         route: '/admin/reports/asset-valuation',
       },
       {
@@ -702,8 +693,7 @@ export class AdminDashboardPage {
         value: fmt(this.tenantErp.assetRetailValuationBdt()),
         sub: `${this.i18n.bi('Potential Profit', 'সম্ভাব্য লাভ')}: ${fmt(this.tenantErp.potentialRetailProfitBdt())}`,
         icon: 'sell',
-        iconBg: 'bg-stone-100',
-        iconTone: 'text-stone-700',
+        gradientClass: 'gradient-ocean',
         route: '/admin/reports/asset-valuation',
       },
       {
@@ -712,8 +702,7 @@ export class AdminDashboardPage {
         value: fmt(expensesBdt),
         sub: this.i18n.bi('Ads, rent, payroll & ops', 'অ্যাড, ভাড়া ও অফিস খরচ'),
         icon: 'trending_down',
-        iconBg: 'bg-blue-50',
-        iconTone: 'text-blue-700',
+        gradientClass: 'gradient-info',
         route: '/admin/accounts/ledger',
       },
       {
@@ -722,8 +711,7 @@ export class AdminDashboardPage {
         value: fmt(grossProfit),
         sub: `${marginPct}% ${this.i18n.bi('Gross Margin', 'লাভের হার')}`,
         icon: 'trending_up',
-        iconBg: 'bg-emerald-50',
-        iconTone: 'text-emerald-700',
+        gradientClass: 'gradient-success',
         route: '/admin/accounts/ledger',
       },
       {
@@ -732,8 +720,7 @@ export class AdminDashboardPage {
         value: fmt(damageLoss),
         sub: `${damageUnits} ${this.i18n.bi('units written off', 'ইউনিট নষ্ট')}`,
         icon: 'broken_image',
-        iconBg: 'bg-rose-50',
-        iconTone: 'text-rose-600',
+        gradientClass: 'gradient-pink',
         route: '/admin/damage',
       },
       {
@@ -742,8 +729,7 @@ export class AdminDashboardPage {
         value: fmt(netProfit),
         sub: this.i18n.bi('After expenses & damage', 'খরচ ও ড্যামেজ বাদে'),
         icon: 'account_balance_wallet',
-        iconBg: 'bg-emerald-50',
-        iconTone: 'text-emerald-700',
+        gradientClass: 'gradient-success',
         route: '/admin/accounts/ledger',
       },
       {
@@ -752,8 +738,7 @@ export class AdminDashboardPage {
         value: fmt(this.tenantErp.totalWalletLiquidityBdt()),
         sub: `${wallets.length} ${this.i18n.bi('wallets', 'ওয়ালেট')} · ${this.i18n.bi('Inflow', 'আয়')}: ${fmt(otherIncomeBdt)}`,
         icon: 'account_balance',
-        iconBg: 'bg-zinc-100',
-        iconTone: 'text-zinc-900',
+        gradientClass: 'gradient-purple',
         route: '/admin/accounts/ledger',
       },
       {
@@ -762,9 +747,8 @@ export class AdminDashboardPage {
         value: `${avgFraudRate}%`,
         sub: `${highRiskCount} ${this.i18n.bi('high-risk orders (<65%)', 'টি ঝুঁকিপূর্ণ অর্ডার')}`,
         icon: 'security',
-        iconBg: 'bg-red-50',
-        iconTone: 'text-red-600',
-        route: '/admin/settings/fraud-check',
+        gradientClass: 'gradient-danger',
+        route: '/admin/fraud-checker-api',
       },
       {
         id: 'pixel_isolate',
@@ -772,9 +756,8 @@ export class AdminDashboardPage {
         value: `${heldPixels.length} ${this.i18n.bi('Held', 'হোল্ড')}`,
         sub: `${sentPixels.length} ${this.i18n.bi('Sent', 'ফায়ার্ড')} · ${fmt(heldPixelValue)}`,
         icon: 'track_changes',
-        iconBg: 'bg-zinc-950',
-        iconTone: 'text-white',
-        route: '/admin/settings/facebook-pixel',
+        gradientClass: 'gradient-brand-diag',
+        route: '/admin/pixel-isolate',
       },
       {
         id: 'supplier_due',
@@ -782,8 +765,7 @@ export class AdminDashboardPage {
         value: fmt(this.tenantErp.totalSupplierDueBdt()),
         sub: `${suppliers.length} ${this.i18n.bi('suppliers', 'সাপ্লায়ার')} · ${this.marketing.offers().length} ${this.i18n.bi('offers', 'অফার')}`,
         icon: 'store',
-        iconBg: 'bg-zinc-100',
-        iconTone: 'text-zinc-800',
+        gradientClass: 'gradient-sunset',
         route: '/admin/suppliers',
       },
     ];
@@ -877,7 +859,7 @@ export class AdminDashboardPage {
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
 
-    const palette = ['#2563eb', '#ec4899', '#10b981', '#f59e0b', '#71717a'];
+    const palette = ['#032679', '#f37700', '#10b981', '#6366f1', '#64748b'];
     const circumference = 2 * Math.PI * 46;
     const total = prods.length;
     let cumulative = 0;
@@ -905,9 +887,9 @@ export class AdminDashboardPage {
     const orders = this.filteredOrders();
     const totalCount = Math.max(1, orders.length);
     const groups = [
-      { label: this.i18n.bi('Pending Review', 'পেন্ডিং রিভিউ'), status: 'PENDING', color: 'bg-amber-500' },
-      { label: this.i18n.bi('Confirmed & Processing', 'কনফার্ম ও প্রসেসিং'), status: 'CONFIRMED', color: 'bg-zinc-900' },
-      { label: this.i18n.bi('Courier Transit', 'কুরিয়ারে প্রেরিত'), status: 'SENT_TO_COURIER', color: 'bg-blue-600' },
+      { label: this.i18n.bi('Pending Review', 'পেন্ডিং রিভিউ'), status: 'PENDING', color: 'bg-[#f37700]' },
+      { label: this.i18n.bi('Confirmed & Processing', 'কনফার্ম ও প্রসেসিং'), status: 'CONFIRMED', color: 'bg-[#032679]' },
+      { label: this.i18n.bi('Courier Transit', 'কুরিয়ারে প্রেরিত'), status: 'SENT_TO_COURIER', color: 'bg-sky-600' },
       { label: this.i18n.bi('Delivered', 'ডেলিভার্ড'), status: 'DELIVERED', color: 'bg-emerald-600' },
       { label: this.i18n.bi('Cancelled / Return', 'বাতিল / রিটার্ন'), status: 'CANCELLED', color: 'bg-red-500' },
     ];

@@ -94,6 +94,7 @@ service cloud.firestore {
           'id', 'brandName', 'tagline', 'heroTitle', 'heroSubtitle', 'heroCtaText',
           'adminVersion', 'lastUpdatedLabel', 'platformEnFontId', 'platformBnFontId',
           'platformEnFontFamily', 'platformBnFontFamily', 'platformEnFontUrl', 'platformBnFontUrl',
+          'primaryColor', 'accentColor',
           'manualBkashNumber', 'manualNagadNumber', 'supportWhatsapp', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -110,6 +111,8 @@ service cloud.firestore {
         (!('platformBnFontFamily' in data) || (data.platformBnFontFamily is string && data.platformBnFontFamily.size() <= 120)) &&
         (!('platformEnFontUrl' in data) || (data.platformEnFontUrl is string && data.platformEnFontUrl.size() <= 320)) &&
         (!('platformBnFontUrl' in data) || (data.platformBnFontUrl is string && data.platformBnFontUrl.size() <= 320)) &&
+        (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.size() <= 24)) &&
+        (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 24)) &&
         (!('manualBkashNumber' in data) || (data.manualBkashNumber is string && data.manualBkashNumber.size() <= 32)) &&
         (!('manualNagadNumber' in data) || (data.manualNagadNumber is string && data.manualNagadNumber.size() <= 32)) &&
         (!('supportWhatsapp' in data) || (data.supportWhatsapp is string && data.supportWhatsapp.size() <= 32)) &&

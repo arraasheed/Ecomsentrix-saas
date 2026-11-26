@@ -2,6 +2,45 @@ import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { Injectable, PLATFORM_ID, inject, signal } from '@angular/core';
 import { CustomFont } from '../models/saas.models';
 
+export const DEFAULT_BRAND_PRIMARY = '#032679';
+export const DEFAULT_BRAND_ACCENT = '#f37700';
+
+const BRAND_THEME_STORAGE_KEY = 'ecomsentrix_brand_theme';
+
+export interface BrandColorPreset {
+  id: string;
+  label: string;
+  primaryColor: string;
+  accentColor: string;
+}
+
+export const BRAND_COLOR_PRESETS: BrandColorPreset[] = [
+  {
+    id: 'ecomsentrix_official',
+    label: 'Ecomsentrix Royal & Tangerine',
+    primaryColor: '#032679',
+    accentColor: '#f37700',
+  },
+  {
+    id: 'lokzon_amber',
+    label: 'Lokzon Slate & Amber',
+    primaryColor: '#0f172a',
+    accentColor: '#f37700',
+  },
+  {
+    id: 'dropx_indigo',
+    label: 'DropX Cobalt & Violet',
+    primaryColor: '#3730a3',
+    accentColor: '#6366f1',
+  },
+  {
+    id: 'dhaka_emerald',
+    label: 'Dhaka Emerald & Gold',
+    primaryColor: '#064e3b',
+    accentColor: '#f59e0b',
+  },
+];
+
 export const PRESET_FONTS: Omit<CustomFont, 'createdAt'>[] = [
   {
     id: 'en_plus_jakarta',
@@ -9,7 +48,25 @@ export const PRESET_FONTS: Omit<CustomFont, 'createdAt'>[] = [
     language: 'EN',
     familyName: 'Plus Jakarta Sans',
     sourceType: 'GOOGLE',
-    fontUrl: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap',
+    fontUrl: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap',
+    active: true,
+  },
+  {
+    id: 'en_geist',
+    scope: 'PLATFORM',
+    language: 'EN',
+    familyName: 'Geist',
+    sourceType: 'GOOGLE',
+    fontUrl: 'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap',
+    active: true,
+  },
+  {
+    id: 'en_manrope',
+    scope: 'PLATFORM',
+    language: 'EN',
+    familyName: 'Manrope',
+    sourceType: 'GOOGLE',
+    fontUrl: 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap',
     active: true,
   },
   {
@@ -80,6 +137,50 @@ export class FontEngineService {
   readonly activePlatformBn = signal<string>('Anek Bangla');
   readonly activeStoreEn = signal<string>('Plus Jakarta Sans');
   readonly activeStoreBn = signal<string>('Hind Siliguri');
+  readonly activePrimaryColor = signal<string>(DEFAULT_BRAND_PRIMARY);
+  readonly activeAccentColor = signal<string>(DEFAULT_BRAND_ACCENT);
+
+  constructor() {
+    if (this.isBrowser) {
+      try {
+        const raw = localStorage.getItem(BRAND_THEME_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { primary?: string; accent?: string };
+          this.applyBrandColors(parsed.primary, parsed.accent);
+          return;
+        }
+      } catch {
+        // Ignore invalid local storage state
+      }
+      this.applyBrandColors(DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_ACCENT);
+    }
+  }
+
+  applyBrandColors(primaryHex?: string, accentHex?: string): void {
+    const primary = /^#[0-9a-fA-F]{6}$/.test(primaryHex || '') ? (primaryHex as string) : DEFAULT_BRAND_PRIMARY;
+    const accent = /^#[0-9a-fA-F]{6}$/.test(accentHex || '') ? (accentHex as string) : DEFAULT_BRAND_ACCENT;
+
+    this.activePrimaryColor.set(primary);
+    this.activeAccentColor.set(accent);
+
+    if (this.isBrowser) {
+      const root = this.doc.documentElement;
+      root.style.setProperty('--brand-primary', primary);
+      root.style.setProperty('--brand-accent', accent);
+      root.style.setProperty('--brand-gradient', `linear-gradient(90deg, ${primary} 0%, ${accent} 100%)`);
+      root.style.setProperty(
+        '--brand-gradient-diag',
+        `linear-gradient(135deg, ${primary} 0%, #0d3b9e 58%, ${accent} 100%)`,
+      );
+      root.style.setProperty('--color-primary', primary);
+      root.style.setProperty('--color-ring', primary);
+      try {
+        localStorage.setItem(BRAND_THEME_STORAGE_KEY, JSON.stringify({ primary, accent }));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }
 
   applyPlatformFonts(enFamily?: string, enUrl?: string, bnFamily?: string, bnUrl?: string): void {
     const resolvedEn = enFamily || 'Plus Jakarta Sans';
@@ -87,19 +188,28 @@ export class FontEngineService {
     this.activePlatformEn.set(resolvedEn);
     this.activePlatformBn.set(resolvedBn);
 
-    if (enUrl) {
-      this.injectFontStylesheet('platform-en', resolvedEn, enUrl);
+    const enMatch = enUrl ? null : PRESET_FONTS.find((f) => f.familyName === resolvedEn);
+    const bnMatch = bnUrl ? null : PRESET_FONTS.find((f) => f.familyName === resolvedBn);
+    const finalEnUrl = enUrl || enMatch?.fontUrl;
+    const finalBnUrl = bnUrl || bnMatch?.fontUrl;
+
+    if (finalEnUrl) {
+      this.injectFontStylesheet('platform-en', resolvedEn, finalEnUrl, enMatch?.sourceType);
     }
-    if (bnUrl) {
-      this.injectFontStylesheet('platform-bn', resolvedBn, bnUrl);
+    if (finalBnUrl) {
+      this.injectFontStylesheet('platform-bn', resolvedBn, finalBnUrl, bnMatch?.sourceType);
     }
 
     if (this.isBrowser) {
       const root = this.doc.documentElement;
-      root.style.setProperty('--app-font-en', `"${resolvedEn}", "DM Sans", sans-serif`);
-      root.style.setProperty('--app-font-bn', `"${resolvedBn}", "Noto Sans Bengali", sans-serif`);
+      root.style.setProperty('--app-font-en', `"${resolvedEn}", "Plus Jakarta Sans", sans-serif`);
+      root.style.setProperty('--app-font-bn', `"${resolvedBn}", "Anek Bangla", "Noto Sans Bengali", sans-serif`);
       root.style.setProperty(
         '--font-sans',
+        `"${resolvedEn}", "${resolvedBn}", -apple-system, BlinkMacSystemFont, sans-serif`,
+      );
+      root.style.setProperty(
+        '--font-display',
         `"${resolvedEn}", "${resolvedBn}", -apple-system, BlinkMacSystemFont, sans-serif`,
       );
     }
@@ -142,7 +252,8 @@ export class FontEngineService {
     const isWoff =
       sourceType === 'WOFF2_URL' || fontUrl.endsWith('.woff2') || fontUrl.endsWith('.woff') || fontUrl.endsWith('.ttf');
     const elementId = `dynamic-font-${key}`;
-    if (this.doc.getElementById(elementId)) return;
+    const existing = this.doc.getElementById(elementId);
+    if (existing) existing.remove();
 
     if (isWoff) {
       const style = this.doc.createElement('style');

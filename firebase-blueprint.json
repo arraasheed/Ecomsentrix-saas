@@ -31,6 +31,8 @@
         "platformBnFontFamily": { "type": "string", "maxLength": 120 },
         "platformEnFontUrl": { "type": "string", "maxLength": 320 },
         "platformBnFontUrl": { "type": "string", "maxLength": 320 },
+        "primaryColor": { "type": "string", "maxLength": 24 },
+        "accentColor": { "type": "string", "maxLength": 24 },
         "manualBkashNumber": { "type": "string", "maxLength": 32 },
         "manualNagadNumber": { "type": "string", "maxLength": 32 },
         "supportWhatsapp": { "type": "string", "maxLength": 32 },
