@@ -2,13 +2,12 @@
 
 > **Brand / Domain:** **Ecomsentrix** (`ahmedbijoybd@gmail.com`)  
 > **Hand-off & Priority Rule:** Everything lives in **this one single sequential Master List**. Whenever a new polish item, fix, or feature idea comes up, it is slotted cleanly into its matching Phase below (`[x]` Done, `[~]` In Progress, `[ ]` Pending) — **never split into competing lists and never drop earlier requirements.**
-> **Pre-Session Git Backup Rule (Mandatory):** At the start of **every session** before modifying any code or configuration file, always run `npm run git:backup` (handled by `scripts/git-backup.mjs`) to ensure a clean snapshot commit exists (while keeping runtime `/.data/` excluded via `.gitignore`).
 
 ---
 
 ## Live Status Snapshot (For Session Handoff)
 - **Known Open Bugs:** None (resolved `Sync Default Catalog` Firestore `createdAt` permission error, Store Admin Mobile Accordion Drawer bug, and added Super Admin Mobile 5-Tab Footer Bar & Drawer).
-- **Currently Active Item (`Next Up`):** **Phase 8.1 — 8.2** (Customer Loyalty Reward Points, ePBX / Bizmation ERP Sync & Android Play Store Wrapper).
+- **Currently Active Item (`Next Up`):** **Phase 7.1 — 7.3** (Separate Standalone Module — Agent Office Attendance & Follow-Up App).
 
 ---
 
@@ -60,10 +59,10 @@
 - [x] **6.3** Fraud IP & Device Blocker + Automated Order Shield Rules
 - [x] **6.4** Store Admin Video Tutorials Library & Release Changelog Viewer
 
-## Phase 7: Separate Standalone Module — Agent Office Attendance & Follow-Up App *(Completed)*
-- [x] **7.1** Daily Agent Shift Punch-In / Punch-Out & Monthly Working-Hour Salary Ledger (`/admin/staff/office-management`)
-- [x] **7.2** Live Multi-Store Stock Checker Workspace for Call Agents
-- [x] **7.3** 5-Day Future Customer Call-Back & Re-Order Reminder Desk
+## Phase 7: Separate Standalone Module — Agent Office Attendance & Follow-Up App *(Pending)*
+- [ ] **7.1** Daily Agent Shift Punch-In / Punch-Out & Monthly Working-Hour Salary Ledger (`/admin/staff/office-management`)
+- [ ] **7.2** Live Multi-Store Stock Checker Workspace for Call Agents
+- [ ] **7.3** 5-Day Future Customer Call-Back & Re-Order Reminder Desk
 
 ## Phase 8: Future Scale & Play Store Readiness *(Pending V2+)*
 - [ ] **8.1** Customer Loyalty Reward Points, ePBX Auto-Call Webhook & Bizmation ERP Sync

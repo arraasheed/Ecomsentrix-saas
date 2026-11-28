@@ -49,6 +49,3 @@ Thumbs.db
 # Cloned reference docs & screenshots
 /reference
 
-# Persisted runtime server store & temp files
-/.data/
-*.tmp

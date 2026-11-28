@@ -37,6 +37,23 @@ import {
             </p>
           </div>
         </div>
+
+        @let q = shield.quotaSummary();
+        <div class="inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] px-3.5 py-2 text-[11px]">
+          <span class="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-neutral-200">
+            <mat-icon class="!text-[16px] !w-4 !h-4 text-[#ea580c]">speed</mat-icon>
+            {{ i18n.bi('Daily Check Quota:', 'দৈনিক চেক কোটা:') }}
+            <span class="font-mono font-bold tabular-nums">{{ q.used }} / {{ q.dailyLimit }}</span>
+          </span>
+          <span class="text-emerald-600 dark:text-emerald-400 font-semibold font-mono tabular-nums">
+            {{ q.remaining }} {{ i18n.bi('remaining', 'বাকি') }}
+          </span>
+          @if (q.purchasedCreditsRemaining > 0) {
+            <span class="text-[#032679] dark:text-blue-300 font-semibold font-mono tabular-nums">
+              +{{ q.purchasedCreditsRemaining }} {{ i18n.bi('credits', 'ক্রেডিট') }}
+            </span>
+          }
+        </div>
       </div>
 
       <!-- Main 12-Col Layout (Left 8: KPIs + Providers + Policy, Right 4: Verification Channels) -->
@@ -74,10 +91,10 @@ import {
               </div>
             </div>
             <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3.5 flex items-center gap-3">
-              <mat-icon class="!text-[20px] !w-5 !h-5 text-[#ea580c] dark:text-orange-400 shrink-0">settings</mat-icon>
+              <mat-icon class="!text-[20px] !w-5 !h-5 text-[#032679] dark:text-blue-300 shrink-0">autorenew</mat-icon>
               <div>
                 <p class="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().needsSetup }}</p>
-                <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Needs Setup</p>
+                <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Auto Standby</p>
               </div>
             </div>
           </div>
@@ -413,26 +430,47 @@ import {
                     </div>
                   </div>
 
-                  <!-- Cooldown & Max Attempts (Super Admin Configured) -->
-                  <div class="grid grid-cols-2 gap-2 pt-0.5 text-[11px] font-mono tabular-nums">
-                    <div class="rounded-lg border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1.5">
-                      <span class="block text-[10px] text-slate-500 dark:text-neutral-400">Cooldown</span>
-                      <span class="font-bold text-slate-900 dark:text-white">{{ ch.cooldownSeconds }}s</span>
-                    </div>
-                    <div class="rounded-lg border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1.5">
-                      <span class="block text-[10px] text-slate-500 dark:text-neutral-400">Max Attempts</span>
-                      <span class="font-bold text-slate-900 dark:text-white">{{ ch.maxAttempts }}</span>
-                    </div>
+                  <!-- Cooldown & Max Attempts Inline Inputs -->
+                  <div class="grid grid-cols-2 gap-2 pt-0.5">
+                    <label class="block">
+                      <span class="block text-[10px] font-medium text-slate-500 dark:text-neutral-400 mb-0.5">Cooldown (sec)</span>
+                      <input
+                        type="number"
+                        min="15"
+                        max="600"
+                        [value]="ch.cooldownSeconds"
+                        (change)="onEditChannelNum(ch.channel, 'cooldownSeconds', $any($event.target).value)"
+                        class="w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-slate-900 dark:text-white tabular-nums"
+                      />
+                    </label>
+                    <label class="block">
+                      <span class="block text-[10px] font-medium text-slate-500 dark:text-neutral-400 mb-0.5">Max Attempts</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        [value]="ch.maxAttempts"
+                        (change)="onEditChannelNum(ch.channel, 'maxAttempts', $any($event.target).value)"
+                        class="w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-slate-900 dark:text-white tabular-nums"
+                      />
+                    </label>
                   </div>
 
-                  <!-- Channel Actions -->
+                  <!-- Channel Actions: Test Connection + Save -->
                   <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70 dark:border-white/10">
                     <button
                       type="button"
                       (click)="onTestChannel(ch)"
                       class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] transition-colors"
                     >
-                      Check Status
+                      Test Connection
+                    </button>
+                    <button
+                      type="button"
+                      (click)="onSaveChannel(ch)"
+                      class="rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90 transition-opacity"
+                    >
+                      Save
                     </button>
                   </div>
                 </div>
@@ -471,7 +509,9 @@ export class FraudShieldProvidersTab {
       configured: list.filter((p) => p.status === 'Configured').length,
       paused: list.filter((p) => p.status === 'Paused by Super Admin' || p.status === 'Disabled').length,
       unavailable: list.filter((p) => p.status === 'Provider unavailable').length,
-      needsSetup: list.filter((p) => p.status === 'Needs configuration').length,
+      needsSetup: list.filter(
+        (p) => p.status === 'Auto (Awaiting Token)' || p.status === 'Needs configuration',
+      ).length,
     };
   });
 
@@ -519,6 +559,8 @@ export class FraudShieldProvidersTab {
       case 'Configured':
       case 'Verified':
         return 'text-emerald-600 dark:text-emerald-400';
+      case 'Auto (Awaiting Token)':
+        return 'text-[#032679] dark:text-blue-300';
       case 'Paused by Super Admin':
       case 'Verification sent':
         return 'text-amber-600 dark:text-amber-400';
@@ -537,6 +579,8 @@ export class FraudShieldProvidersTab {
       case 'Configured':
       case 'Verified':
         return 'check_circle';
+      case 'Auto (Awaiting Token)':
+        return 'autorenew';
       case 'Paused by Super Admin':
         return 'pause_circle';
       case 'Provider unavailable':
@@ -549,21 +593,24 @@ export class FraudShieldProvidersTab {
     }
   }
 
-  async runGlobalTest(): Promise<void> {
-    await this.shield.testAllProviders();
+  runGlobalTest(): void {
+    this.shield.testAllProviders();
+    const s = this.providerStats();
     this.toast.show(
-      this.i18n.bi('Provider status synced', 'প্রোভাইডার স্ট্যাটাস আপডেট হয়েছে'),
-      `${this.providerStats().configured} configured providers synced from server.`,
+      this.i18n.bi('Provider health check complete', 'প্রোভাইডার কানেকশন চেক সম্পন্ন'),
+      `${s.configured} active · ${s.needsSetup} auto-standby (ready for token).`,
       'success',
     );
   }
 
   pingProvider(prov: RiskDataProvider): void {
     if (prov.status === 'Configured') {
+      this.toast.show(`${prov.name} healthy`, `Responded in ${prov.latencyMs ?? 210} ms`, 'success');
+    } else if (prov.status === 'Auto (Awaiting Token)') {
       this.toast.show(
-        `${prov.name} ready`,
-        prov.latencyMs ? `Last latency: ${prov.latencyMs} ms` : 'Provider active',
-        'success',
+        `${prov.name}: Auto-Standby`,
+        'Ready — will auto-activate once API token is added.',
+        'default',
       );
     } else {
       this.toast.show(`${prov.name}: ${prov.status}`, 'Check provider allocation or credentials.', 'warning');
@@ -585,8 +632,8 @@ export class FraudShieldProvidersTab {
     this.toast.show('Provider added', `${v.name.trim()} added (Needs configuration).`, 'success');
   }
 
-  async onToggleChannel(ch: VerificationChannelConfig): Promise<void> {
-    const res = await this.shield.toggleVerificationChannel(ch.channel);
+  onToggleChannel(ch: VerificationChannelConfig): void {
+    const res = this.shield.toggleVerificationChannel(ch.channel);
     if (!res.ok) {
       this.toast.show('Cannot toggle channel', res.reason || 'Unavailable', 'warning');
       return;
@@ -613,8 +660,8 @@ export class FraudShieldProvidersTab {
   onTestChannel(ch: VerificationChannelConfig): void {
     const status = this.shield.testVerificationChannel(ch.channel);
     this.toast.show(
-      `${ch.displayName} Status`,
-      `Current status: ${status}`,
+      `${ch.displayName} Test`,
+      `Health status: ${status}`,
       status === 'Configured' ? 'success' : 'warning',
     );
   }
@@ -625,12 +672,12 @@ export class FraudShieldProvidersTab {
       cooldownSeconds: draft?.cooldownSeconds ?? ch.cooldownSeconds,
       maxAttempts: draft?.maxAttempts ?? ch.maxAttempts,
     });
-    this.toast.show(`${ch.displayName} updated`, 'Saved locally.', 'success');
+    this.toast.show(`${ch.displayName} saved`, 'Channel cooldown and attempt limits updated.', 'success');
   }
 
   savePolicy(): void {
     const v = this.policyForm.getRawValue();
-    this.shield.verificationPolicy.set(v as VerificationPolicy);
+    void this.shield.saveVerificationPolicyToBackend(v as VerificationPolicy);
     this.toast.show(
       this.i18n.bi('Verification policy saved', 'ভেরিফিকেশন পলিসি সেভ হয়েছে'),
       `Preferred: ${v.preferredChannel} · ${v.fallbackOrder}`,

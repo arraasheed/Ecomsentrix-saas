@@ -44,62 +44,8 @@ import { BtnBubbles } from '../../shared/ui/btn-bubbles';
 const SUPER_SIDEBAR_COLLAPSE_KEY = 'ecomsentrix_super_sidebar_collapsed';
 const ADMIN_THEME_STORAGE_KEY = 'ecomsentrix_admin_theme';
 
-type SuperTab = 'overview' | 'tenants' | 'billing' | 'fraud_pool' | 'packages' | 'themes' | 'landing' | 'settings' | 'support';
-type SettingsSubTab = 'brand' | 'fonts' | 'payments';
-
-interface MaskedApiKeyRecord {
-  id: string;
-  courierName: string;
-  maskedKey: string;
-  keyLast4: string;
-  tenantId: string | null;
-  allocationType: 'platform' | 'purchased';
-  planReference: string | null;
-  dailyLimit: number;
-  usedToday: number;
-  status: 'active' | 'cooldown' | 'exhausted' | 'paused' | 'revoked';
-  cooldownUntil: string | null;
-  failureCount: number;
-  lastError: string | null;
-}
-
-interface TenantFraudUsage {
-  tenantId: string;
-  dailyLimit: number;
-  usedToday: number;
-  remainingToday: number;
-  purchasedCredits: number;
-  totalAvailable: number;
-  allowOwnApiKey: boolean;
-  resetAtDhaka: string;
-}
-
-interface TenantChannelState {
-  channel: 'sms' | 'whatsapp' | 'email';
-  enabled: boolean;
-  allowedBySuperAdmin: boolean;
-  paused: boolean;
-  provider: string;
-  maskedSender: string;
-  dailyLimit: number;
-  usedToday: number;
-  remainingToday: number;
-  cooldownSeconds: number;
-  maxAttempts: number;
-  secretConfigured: boolean;
-  status: string;
-}
-
-interface GlobalFraudEventRecord {
-  id: string;
-  tenantId: string | null;
-  phone: string;
-  riskScore: number;
-  decision: string;
-  dataStatus: string;
-  latencyMs: number;
-  createdAt: string;
-}
+type SuperTab = 'overview' | 'tenants' | 'billing' | 'packages' | 'themes' | 'landing' | 'settings' | 'support';
+type SettingsSubTab = 'brand' | 'fonts' | 'payments' | 'fraud';
 
 interface SuperNavSection {
   id: string;
@@ -1169,342 +1115,9 @@ interface SuperNavSection {
                         }
                       </div>
                     </div>
-
-                    <!-- Tenant Fraud Quota, Credits & Verification Channels -->
-                    <div class="mt-5 space-y-4 border-t border-slate-200 pt-4">
-                      <div class="flex items-center justify-between gap-2">
-                        <div>
-                          <p class="text-xs font-bold text-slate-950">Fraud Shield Quotas & Credits</p>
-                          <p class="text-[11px] text-slate-500">
-                            Daily platform pool allocation, top-up credits & own-key permission
-                          </p>
-                        </div>
-                        @if (loadingTenantFraud()) {
-                          <span class="font-mono text-[10.5px] text-slate-400">Syncing...</span>
-                        }
-                      </div>
-
-                      @if (selectedTenantUsage(); as u) {
-                        <div class="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] tabular-nums">
-                          <div>
-                            <p class="text-slate-500">Used / Daily</p>
-                            <p class="font-mono font-bold text-slate-950">{{ u.usedToday }} / {{ u.dailyLimit }}</p>
-                          </div>
-                          <div>
-                            <p class="text-slate-500">Credits</p>
-                            <p class="font-mono font-bold text-emerald-700">{{ u.purchasedCredits }}</p>
-                          </div>
-                          <div>
-                            <p class="text-slate-500">Total Left</p>
-                            <p class="font-mono font-bold text-[#032679]">{{ u.totalAvailable }}</p>
-                          </div>
-                        </div>
-                      }
-
-                      <form [formGroup]="tenantQuotaForm" (ngSubmit)="saveTenantFraudQuota(t)" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
-                        <label class="sm:col-span-4 block font-medium text-slate-700">
-                          <span class="text-[10.5px]">Daily Quota</span>
-                          <input type="number" min="0" formControlName="dailyLimit" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-950" />
-                        </label>
-                        <label class="sm:col-span-5 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 cursor-pointer h-[32px]">
-                          <input type="checkbox" formControlName="allowOwnApiKey" class="accent-[#032679]" />
-                          <span>Allow Own API Key</span>
-                        </label>
-                        <div class="sm:col-span-3">
-                          <button type="submit" [disabled]="savingTenantQuota()" class="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-[#032679] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-95 disabled:opacity-50 h-[32px]">
-                            <mat-icon class="!text-[14px] !w-3.5 !h-3.5">save</mat-icon>
-                            <span>Save Quota</span>
-                          </button>
-                        </div>
-                      </form>
-
-                      <form [formGroup]="tenantCreditsForm" (ngSubmit)="grantTenantFraudCredits(t)" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
-                        <label class="sm:col-span-4 block font-medium text-slate-700">
-                          <span class="text-[10.5px]">Add Credits</span>
-                          <input type="number" min="1" formControlName="credits" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-950" />
-                        </label>
-                        <label class="sm:col-span-5 block font-medium text-slate-700">
-                          <span class="text-[10.5px]">Plan / Note</span>
-                          <input type="text" formControlName="planReference" placeholder="TOPUP_PACK" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-950" />
-                        </label>
-                        <div class="sm:col-span-3">
-                          <button type="submit" [disabled]="savingTenantCredits()" class="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 h-[32px]">
-                            <mat-icon class="!text-[14px] !w-3.5 !h-3.5">add_circle</mat-icon>
-                            <span>Grant</span>
-                          </button>
-                        </div>
-                      </form>
-
-                      <!-- Tenant Verification Channels (SMS, WhatsApp, Email) -->
-                      <div class="pt-2 space-y-2.5">
-                        <p class="text-xs font-bold text-slate-950">Verification Channels (SMS / WhatsApp / Email)</p>
-                        <div class="space-y-2">
-                          @for (ch of selectedTenantChannels(); track ch.channel) {
-                            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px]">
-                              <div class="min-w-0">
-                                <p class="font-bold uppercase text-slate-900">
-                                  {{ ch.channel }} · <span class="font-normal text-slate-600">{{ ch.provider }}</span>
-                                </p>
-                                <p class="font-mono text-[10px] text-slate-500">
-                                  {{ ch.status }} · {{ ch.usedToday }}/{{ ch.dailyLimit }} today · Secret: {{ ch.secretConfigured ? 'Set' : 'Missing' }}
-                                </p>
-                              </div>
-                              <div class="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  (click)="editTenantChannel(ch)"
-                                  class="rounded border border-slate-300 bg-white px-2 py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
-                                >
-                                  <mat-icon class="!text-[13px] !w-3.5 !h-3.5">tune</mat-icon>
-                                  <span>Configure</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  (click)="toggleSuperAdminChannelPause(t, ch)"
-                                  class="rounded px-2 py-1 text-[10.5px] font-semibold text-white"
-                                  [class]="ch.allowedBySuperAdmin && !ch.paused ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'"
-                                >
-                                  {{ ch.allowedBySuperAdmin && !ch.paused ? 'Pause' : 'Approve' }}
-                                </button>
-                              </div>
-                            </div>
-                          }
-                        </div>
-
-                        @if (editingChannel(); as chEdit) {
-                          <form [formGroup]="channelConfigForm" (ngSubmit)="saveTenantChannelConfig(t)" class="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 space-y-2 text-xs">
-                            <div class="flex items-center justify-between">
-                              <span class="font-bold uppercase text-indigo-950">Configure {{ chEdit }}</span>
-                              <button type="button" (click)="editingChannel.set(null)" class="text-[11px] text-slate-500 hover:text-slate-900">Close</button>
-                            </div>
-                            <div class="grid grid-cols-2 gap-2">
-                              <label class="block text-[10.5px] font-medium text-slate-700">
-                                <span>Provider</span>
-                                <input formControlName="provider" class="mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs" />
-                              </label>
-                              <label class="block text-[10.5px] font-medium text-slate-700">
-                                <span>Sender / From</span>
-                                <input formControlName="sender" class="mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs" />
-                              </label>
-                              <label class="block text-[10.5px] font-medium text-slate-700">
-                                <span>Webhook / API Endpoint</span>
-                                <input formControlName="endpoint" placeholder="https://..." class="mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs" />
-                              </label>
-                              <label class="block text-[10.5px] font-medium text-slate-700">
-                                <span>Server Secret Ref / Token</span>
-                                <input type="password" formControlName="secretRef" placeholder="Leave blank to keep existing" class="mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs" />
-                              </label>
-                              <label class="block text-[10.5px] font-medium text-slate-700">
-                                <span>Daily Limit</span>
-                                <input type="number" min="0" formControlName="dailyLimit" class="mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
-                              </label>
-                              <label class="block text-[10.5px] font-medium text-slate-700">
-                                <span>Cooldown (sec)</span>
-                                <input type="number" min="10" formControlName="cooldownSeconds" class="mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs" />
-                              </label>
-                            </div>
-                            <div class="flex items-center justify-between pt-1">
-                              <div class="flex items-center gap-3 text-[11px]">
-                                <label class="flex items-center gap-1 cursor-pointer">
-                                  <input type="checkbox" formControlName="allowedBySuperAdmin" />
-                                  <span>Super Admin Approved</span>
-                                </label>
-                                <label class="flex items-center gap-1 cursor-pointer">
-                                  <input type="checkbox" formControlName="enabled" />
-                                  <span>Enabled</span>
-                                </label>
-                              </div>
-                              <button type="submit" [disabled]="savingChannelConfig()" class="inline-flex items-center gap-1 rounded-lg bg-[#032679] px-3 py-1.5 text-[11px] font-semibold text-white">
-                                <mat-icon class="!text-[14px] !w-3.5 !h-3.5">save</mat-icon>
-                                <span>Save Channel</span>
-                              </button>
-                            </div>
-                          </form>
-                        }
-                      </div>
-                    </div>
                   } @else {
                     <p class="text-xs text-slate-500">Select a store on the left to inspect and configure independent package/feature overrides.</p>
                   }
-                </div>
-              </div>
-            }
-
-            <!-- FRAUD KEY POOL & GLOBAL EVENTS TAB -->
-            @if (activeTab() === 'fraud_pool') {
-              <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <!-- Add & Manage Encrypted API Key Pool -->
-                <div class="lg:col-span-5 space-y-4">
-                  <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-                    <div class="flex items-center justify-between gap-2">
-                      <div>
-                        <h2 class="text-sm font-bold text-slate-950">Add Platform / Purchased Courier API Key</h2>
-                        <p class="text-[11px] text-slate-500">Encrypted at rest via AES-256-GCM. Masked immediately after save.</p>
-                      </div>
-                      <button
-                        type="button"
-                        (click)="loadFraudPoolAndEvents()"
-                        class="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        <mat-icon class="!text-[14px] !w-3.5 !h-3.5">refresh</mat-icon>
-                        <span>Refresh</span>
-                      </button>
-                    </div>
-
-                    <form [formGroup]="apiKeyForm" (ngSubmit)="addPoolApiKey()" class="space-y-3 text-xs">
-                      <div class="grid grid-cols-2 gap-2.5">
-                        <label class="block font-medium text-slate-700">
-                          <span>Courier Provider</span>
-                          <select formControlName="courierName" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-950">
-                            <option value="BD Courier">BD Courier</option>
-                            <option value="Steadfast Courier">Steadfast Courier</option>
-                            <option value="Pathao Courier">Pathao Courier</option>
-                            <option value="RedX">RedX</option>
-                          </select>
-                        </label>
-                        <label class="block font-medium text-slate-700">
-                          <span>Allocation Type</span>
-                          <select formControlName="allocationType" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-950">
-                            <option value="platform">Platform Shared Pool</option>
-                            <option value="purchased">Tenant Dedicated</option>
-                          </select>
-                        </label>
-                      </div>
-
-                      <label class="block font-medium text-slate-700">
-                        <span>API Key Secret *</span>
-                        <input
-                          type="password"
-                          formControlName="keyValue"
-                          placeholder="Paste provider API key..."
-                          autocomplete="off"
-                          class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs text-slate-950"
-                        />
-                      </label>
-
-                      <div class="grid grid-cols-2 gap-2.5">
-                        <label class="block font-medium text-slate-700">
-                          <span>Assign Store (Optional)</span>
-                          <select formControlName="tenantId" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-950">
-                            <option value="">Shared Platform Pool</option>
-                            @for (st of store.allTenants(); track st.id) {
-                              <option [value]="st.id">{{ st.name }} ({{ st.slug }})</option>
-                            }
-                          </select>
-                        </label>
-                        <label class="block font-medium text-slate-700">
-                          <span>Daily Key Limit</span>
-                          <input type="number" min="1" formControlName="dailyLimit" class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs text-slate-950" />
-                        </label>
-                      </div>
-
-                      <button
-                        type="submit"
-                        [disabled]="apiKeyForm.invalid || savingApiKey()"
-                        class="custom-curved-btn gradient-brand w-full min-h-[38px] text-xs disabled:opacity-50"
-                      >
-                        <app-btn-bubbles />
-                        <span class="btn-content">
-                          <mat-icon class="!text-[16px] !w-4 !h-4">vpn_key</mat-icon>
-                          <span>{{ savingApiKey() ? 'Encrypting & Saving...' : 'Add Encrypted Key to Pool' }}</span>
-                        </span>
-                      </button>
-                    </form>
-                  </div>
-
-                  <!-- Active Key Pool List -->
-                  <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-                    <h3 class="text-sm font-bold text-slate-950">Courier API Key Pool ({{ apiKeyPool().length }})</h3>
-                    @if (apiKeyPool().length === 0) {
-                      <p class="text-xs text-slate-500">No BD Courier API keys added yet. Add a key above for primary API rotation.</p>
-                    } @else {
-                      <div class="divide-y divide-slate-100">
-                        @for (k of apiKeyPool(); track k.id) {
-                          <div class="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div class="min-w-0">
-                              <p class="font-bold text-slate-950">
-                                {{ k.courierName }} · <span class="font-mono text-[#032679]">{{ k.maskedKey }}</span>
-                              </p>
-                              <p class="font-mono text-[10.5px] text-slate-500">
-                                {{ k.allocationType }} · {{ k.usedToday }}/{{ k.dailyLimit }} used · Status: <strong>{{ k.status }}</strong>
-                              </p>
-                            </div>
-                            <div class="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                (click)="togglePoolKeyStatus(k)"
-                                class="rounded border border-slate-200 px-2 py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
-                              >
-                                {{ k.status === 'paused' ? 'Activate' : 'Pause' }}
-                              </button>
-                              <button
-                                type="button"
-                                (click)="revokePoolKey(k)"
-                                class="rounded border border-red-200 px-2 py-1 text-[10.5px] font-semibold text-red-600 hover:bg-red-50"
-                              >
-                                Revoke
-                              </button>
-                            </div>
-                          </div>
-                        }
-                      </div>
-                    }
-                  </div>
-                </div>
-
-                <!-- Global Fraud Intelligence & Events -->
-                <div class="lg:col-span-7 space-y-4">
-                  <div class="grid grid-cols-3 gap-3">
-                    <div class="rounded-xl border border-slate-200 bg-white p-4">
-                      <p class="text-[11px] font-medium text-slate-500">Known Profiles</p>
-                      <p class="mt-1 font-mono text-2xl font-bold text-slate-950">{{ globalProfilesCount() | number }}</p>
-                    </div>
-                    <div class="rounded-xl border border-slate-200 bg-white p-4">
-                      <p class="text-[11px] font-medium text-slate-500">Recent Events</p>
-                      <p class="mt-1 font-mono text-2xl font-bold text-[#032679]">{{ globalFraudEvents().length | number }}</p>
-                    </div>
-                    <div class="rounded-xl border border-slate-200 bg-white p-4">
-                      <p class="text-[11px] font-medium text-slate-500">Cross-Store Edges</p>
-                      <p class="mt-1 font-mono text-2xl font-bold text-[#ea580c]">{{ globalSignalEdgesCount() | number }}</p>
-                    </div>
-                  </div>
-
-                  <div class="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
-                    <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-                      <h3 class="text-sm font-bold text-slate-950">Global Fraud Check Stream</h3>
-                      <span class="font-mono text-[11px] text-slate-500">Latest 100 evaluations</span>
-                    </div>
-                    <div class="overflow-x-auto max-h-[520px]">
-                      <table class="w-full text-left text-xs">
-                        <thead class="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                          <tr>
-                            <th class="px-4 py-2.5">Phone</th>
-                            <th class="px-4 py-2.5">Store</th>
-                            <th class="px-4 py-2.5 text-right">Score</th>
-                            <th class="px-4 py-2.5">Decision</th>
-                            <th class="px-4 py-2.5">Status</th>
-                            <th class="px-4 py-2.5 text-right">Latency</th>
-                          </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                          @for (ev of globalFraudEvents(); track ev.id) {
-                            <tr>
-                              <td class="px-4 py-2.5 font-mono font-semibold text-slate-900">{{ ev.phone }}</td>
-                              <td class="px-4 py-2.5 font-mono text-[11px] text-slate-600">{{ ev.tenantId || 'Public' }}</td>
-                              <td class="px-4 py-2.5 font-mono font-bold text-right">{{ ev.riskScore }}</td>
-                              <td class="px-4 py-2.5 uppercase font-bold text-[11px]">{{ ev.decision }}</td>
-                              <td class="px-4 py-2.5 font-mono text-[11px] text-slate-600">{{ ev.dataStatus }}</td>
-                              <td class="px-4 py-2.5 font-mono text-[11px] text-right text-slate-500">{{ ev.latencyMs }} ms</td>
-                            </tr>
-                          } @empty {
-                            <tr>
-                              <td colspan="6" class="px-4 py-8 text-center text-slate-500">No fraud evaluation events recorded yet.</td>
-                            </tr>
-                          }
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
                 </div>
               </div>
             }
@@ -1982,9 +1595,298 @@ interface SuperNavSection {
                     <mat-icon class="!text-[16px] !w-4 !h-4">payments</mat-icon>
                     <span>{{ i18n.bi('Payments, Trial & OTA', 'পেমেন্ট, ট্রায়াল ও ওটিএ') }}</span>
                   </button>
+                  <button
+                    type="button"
+                    (click)="openFraudAdminTab()"
+                    [class]="
+                      'pb-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ' +
+                      (settingsSubTab() === 'fraud'
+                        ? 'border-[#032679] text-[#032679]'
+                        : 'border-transparent text-slate-500 hover:text-slate-900')
+                    "
+                  >
+                    <mat-icon class="!text-[16px] !w-4 !h-4">security</mat-icon>
+                    <span>{{ i18n.bi('Fraud API & Quotas', 'ফ্রড API ও কোটা') }}</span>
+                  </button>
                 </div>
 
-                <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                @if (settingsSubTab() === 'fraud') {
+                  <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 text-xs">
+                    <!-- LEFT: ENCRYPTED COURIER API KEY POOL -->
+                    <div class="lg:col-span-6 space-y-5">
+                      <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-4 shadow-xs">
+                        <div class="flex items-center justify-between gap-2">
+                          <div>
+                            <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                              {{ i18n.bi('Courier API Key Pool (AES-256 Encrypted)', 'কুরিয়ার API কী পুল (এনক্রিপ্টেড)') }}
+                            </h2>
+                            <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                              {{ i18n.bi('Keys stay server-side with automatic daily Asia/Dhaka reset and round-robin rotation.', 'কী-গুলো সার্ভারে এনক্রিপ্টেড থাকে এবং অটো রোটেট হয়।') }}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            (click)="loadFraudAdminWorkspace()"
+                            class="rounded-lg border border-slate-200 dark:border-white/15 px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                          >
+                            {{ i18n.bi('Refresh', 'রিফ্রেশ') }}
+                          </button>
+                        </div>
+
+                        <form [formGroup]="fraudKeyForm" (ngSubmit)="addFraudApiKey()" class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-4">
+                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('Provider / Engine', 'প্রোভাইডার / ইঞ্জিন') }}</span>
+                            <select formControlName="courierName" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
+                              <option value="BD Courier">BD Courier</option>
+                              <option value="Steadfast Packzy">Steadfast Packzy</option>
+                              <option value="EliteMart Checker">EliteMart Checker</option>
+                              <option value="FraudChecker.link">FraudChecker.link</option>
+                              <option value="IPRisk Service">IPRisk Service</option>
+                              <option value="DeviceID API">DeviceID API</option>
+                              <option value="EmailRisk API">EmailRisk API</option>
+                              <option value="Identity Verify">Identity Verify</option>
+                            </select>
+                          </label>
+
+                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('Allocation Scope', 'অ্যালোকেশন টাইপ') }}</span>
+                            <select formControlName="allocationType" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
+                              <option value="platform">Platform Shared Pool</option>
+                              <option value="purchased">Tenant Purchased Dedicated</option>
+                            </select>
+                          </label>
+
+                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('Assign to Store (Optional)', 'স্টোর নির্ধারণ (ঐচ্ছিক)') }}</span>
+                            <select formControlName="tenantId" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
+                              <option value="">Platform Shared Pool</option>
+                              @for (tn of store.allTenants(); track tn.id) {
+                                <option [value]="tn.id">{{ tn.name }} ({{ tn.slug }})</option>
+                              }
+                            </select>
+                          </label>
+
+                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('Daily Key Request Cap', 'দৈনিক রিকোয়েস্ট সীমা') }}</span>
+                            <input
+                              type="number"
+                              formControlName="dailyLimit"
+                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                            />
+                          </label>
+
+                          <label class="sm:col-span-2 block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('API Key / Bearer Secret *', 'API কী / সিক্রেট *') }}</span>
+                            <input
+                              type="password"
+                              formControlName="keyValue"
+                              placeholder="Enter courier provider API token"
+                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                            />
+                          </label>
+
+                          <div class="sm:col-span-2">
+                            <button
+                              type="submit"
+                              [disabled]="fraudKeyForm.invalid || savingFraudAdmin()"
+                              class="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 dark:bg-white px-4 py-2.5 text-xs font-semibold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50"
+                            >
+                              <mat-icon class="!text-[16px] !w-4 !h-4">vpn_key</mat-icon>
+                              <span>{{ i18n.bi('Encrypt & Add to Key Pool', 'এনক্রিপ্ট করে পুলে যোগ করুন') }}</span>
+                            </button>
+                          </div>
+                        </form>
+
+                        <!-- Existing Masked Keys -->
+                        <div class="space-y-2">
+                          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Configured Pool Keys', 'সক্রিয় পুল কী তালিকা') }} ({{ fraudApiKeys().length }})
+                          </p>
+                          @if (fraudApiKeys().length === 0) {
+                            <p class="rounded-xl border border-dashed border-slate-200 dark:border-white/15 p-4 text-center text-slate-500">
+                              {{ i18n.bi('No pool keys added yet. Environment BD_COURIER_API_KEY is used as fallback if set.', 'কোনো পুল কী নেই। পরিবেশ ভেরিয়েবল ব্যাকআপ হিসেবে কাজ করবে।') }}
+                            </p>
+                          } @else {
+                            <div class="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                              @for (k of fraudApiKeys(); track k.id) {
+                                <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3.5 py-2.5">
+                                  <div class="min-w-0">
+                                    <div class="flex items-center gap-2">
+                                      <span class="font-bold text-slate-950 dark:text-white">{{ k.courierName }}</span>
+                                      <span class="font-mono text-[11px] text-slate-500 dark:text-neutral-400">{{ k.maskedKeyPreview }}</span>
+                                      <span
+                                        [class]="
+                                          k.status === 'active'
+                                            ? 'rounded px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-700'
+                                            : 'rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-700'
+                                        "
+                                      >
+                                        {{ k.status }}
+                                      </span>
+                                    </div>
+                                    <p class="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-neutral-400 tabular-nums">
+                                      {{ k.allocationType }} · {{ k.tenantId || 'Shared' }} · {{ k.usedToday }} / {{ k.dailyLimit }} today
+                                    </p>
+                                  </div>
+                                  <div class="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      (click)="toggleFraudKeyStatus(k)"
+                                      class="rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                                    >
+                                      {{ k.status === 'active' ? 'Pause' : 'Activate' }}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      (click)="revokeFraudKey(k.id)"
+                                      class="rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                    >
+                                      Revoke
+                                    </button>
+                                  </div>
+                                </div>
+                              }
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- RIGHT: STORE QUOTAS, CREDITS & VERIFICATION GATEWAY CONFIG -->
+                    <div class="lg:col-span-6 space-y-5">
+                      <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-4 shadow-xs">
+                        <div>
+                          <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                            {{ i18n.bi('Tenant Fraud Quota & Verification Access', 'স্টোর ফ্রড কোটা ও ভেরিফিকেশন গেটওয়ে') }}
+                          </h2>
+                          <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Assign daily lookup limits, top-up purchased credit packs, and authorize SMS/WhatsApp/Email channels per store.', 'প্রতিটি স্টোরের জন্য দৈনিক চেক কোটা, ক্রেডিট প্যাক এবং OTP চ্যানেল অনুমোদন করুন।') }}
+                          </p>
+                        </div>
+
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Target Merchant Store', 'টার্গেট স্টোর') }}</span>
+                          <select
+                            [value]="selectedFraudTenantId()"
+                            (change)="onSelectFraudTenant($any($event.target).value)"
+                            class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white"
+                          >
+                            @for (tn of store.allTenants(); track tn.id) {
+                              <option [value]="tn.id">{{ tn.name }} ({{ tn.id }})</option>
+                            }
+                          </select>
+                        </label>
+
+                        @if (fraudTenantUsage(); as usage) {
+                          <div class="grid grid-cols-3 gap-2.5">
+                            <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
+                              <p class="text-[10px] font-semibold text-slate-500 uppercase">Daily Quota</p>
+                              <p class="mt-1 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+                                {{ usage.quota.checksUsedToday }} / {{ usage.quota.dailyCheckLimit }}
+                              </p>
+                            </div>
+                            <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
+                              <p class="text-[10px] font-semibold text-slate-500 uppercase">Remaining</p>
+                              <p class="mt-1 font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                {{ usage.quota.remainingDailyChecks }}
+                              </p>
+                            </div>
+                            <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
+                              <p class="text-[10px] font-semibold text-slate-500 uppercase">Extra Credits</p>
+                              <p class="mt-1 font-mono text-sm font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                                {{ usage.quota.purchasedCreditsRemaining }}
+                              </p>
+                            </div>
+                          </div>
+                        }
+
+                        <form [formGroup]="fraudQuotaForm" (ngSubmit)="saveTenantQuota()" class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-4">
+                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('Daily Check Quota Limit', 'দৈনিক চেক কোটা') }}</span>
+                            <input
+                              type="number"
+                              formControlName="dailyLimit"
+                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                            />
+                          </label>
+                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                            <span>{{ i18n.bi('Add Purchased Credits', 'ক্রেডিট যোগ করুন') }}</span>
+                            <input
+                              type="number"
+                              formControlName="creditsToAdd"
+                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                            />
+                          </label>
+                          <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
+                            <button
+                              type="submit"
+                              [disabled]="savingFraudAdmin()"
+                              class="rounded-xl bg-slate-950 dark:bg-white px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 hover:opacity-90"
+                            >
+                              {{ i18n.bi('Save Daily Quota', 'দৈনিক কোটা সেভ') }}
+                            </button>
+                            <button
+                              type="button"
+                              (click)="grantTenantCredits()"
+                              [disabled]="savingFraudAdmin()"
+                              class="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                            >
+                              {{ i18n.bi('+ Grant Credit Pack', '+ ক্রেডিট প্যাক দিন') }}
+                            </button>
+                          </div>
+                        </form>
+
+                        <!-- Verification Channels Super Admin Control -->
+                        <div class="space-y-2.5">
+                          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Verification Channel Permissions', 'ভেরিফিকেশন চ্যানেল অনুমোদন') }}
+                          </p>
+                          @for (ch of fraudTenantChannels(); track ch.channel) {
+                            <div class="space-y-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3.5 py-3">
+                              <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p class="font-bold text-slate-950 dark:text-white">{{ ch.displayName }}</p>
+                                  <p class="text-[11px] font-mono text-slate-500 dark:text-neutral-400">
+                                    {{ ch.secretConfigured ? 'Configured · Active' : 'Auto (Awaiting Token)' }} · Cap {{ ch.dailyCap }}/day · {{ ch.allowedBySuperAdmin ? 'Allowed' : 'Locked' }}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  (click)="toggleSuperAdminChannelAllowance(ch.channel, !ch.allowedBySuperAdmin)"
+                                  [class]="
+                                    ch.allowedBySuperAdmin
+                                      ? 'rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100'
+                                      : 'rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-200'
+                                  "
+                                >
+                                  {{ ch.allowedBySuperAdmin ? 'Allowed (Lock)' : 'Locked (Allow)' }}
+                                </button>
+                              </div>
+                              <div class="flex items-center gap-2">
+                                <input
+                                  type="password"
+                                  [value]="fraudChannelSecretDrafts()[ch.channel]"
+                                  (input)="setFraudChannelSecretDraft(ch.channel, $any($event.target).value)"
+                                  [placeholder]="ch.secretConfigured ? 'Update token / API secret (optional)' : 'Paste gateway API token to auto-activate'"
+                                  class="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-neutral-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-950 dark:text-white"
+                                />
+                                <button
+                                  type="button"
+                                  [disabled]="!fraudChannelSecretDrafts()[ch.channel].trim() || savingFraudAdmin()"
+                                  (click)="saveSuperAdminChannelSecret(ch.channel)"
+                                  class="shrink-0 rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                                >
+                                  {{ i18n.bi('Save & Auto-Activate', 'সেভ ও অ্যাক্টিভ') }}
+                                </button>
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                } @else {
+                  <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
                   <!-- Main Unified Form Column -->
                   <div class="lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/76 dark:bg-white/[0.06] backdrop-blur-md p-6 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05)] dark:shadow-none">
                     <form [formGroup]="cmsForm" (ngSubmit)="saveCms()" class="space-y-5 text-xs">
@@ -2977,6 +2879,7 @@ interface SuperNavSection {
                     }
                   </div>
                 </div>
+                }
               </div>
             }
 
@@ -3258,7 +3161,6 @@ export class SuperAdminPage {
       items: [
         { id: 'tenants', label: 'Tenants & Overrides', labelBn: 'স্টোর ও ওভাররাইড', icon: 'store' },
         { id: 'billing', label: 'Billing Queue', labelBn: 'বিলিং কিউ', icon: 'payments' },
-        { id: 'fraud_pool', label: 'Fraud Key Pool', labelBn: 'ফ্রড কী পুল ও কোটা', icon: 'security' },
       ],
     },
     {
@@ -3277,50 +3179,6 @@ export class SuperAdminPage {
     { id: 'settings', label: 'Settings', labelBn: 'সেটিংস', icon: 'settings' },
     { id: 'support', label: 'Help & Support', labelBn: 'হেল্প ও সাপোর্ট', icon: 'help_outline' },
   ];
-
-  // Super Admin Fraud Key Pool, Global Intelligence & Tenant Quotas/Channels state
-  readonly apiKeyPool = signal<MaskedApiKeyRecord[]>([]);
-  readonly globalFraudEvents = signal<GlobalFraudEventRecord[]>([]);
-  readonly globalProfilesCount = signal(0);
-  readonly globalSignalEdgesCount = signal(0);
-  readonly savingApiKey = signal(false);
-
-  readonly loadingTenantFraud = signal(false);
-  readonly selectedTenantUsage = signal<TenantFraudUsage | null>(null);
-  readonly selectedTenantChannels = signal<TenantChannelState[]>([]);
-  readonly savingTenantQuota = signal(false);
-  readonly savingTenantCredits = signal(false);
-  readonly editingChannel = signal<'sms' | 'whatsapp' | 'email' | null>(null);
-  readonly savingChannelConfig = signal(false);
-
-  readonly apiKeyForm = this.formBuilder.nonNullable.group({
-    courierName: ['BD Courier', [Validators.required]],
-    keyValue: ['', [Validators.required, Validators.minLength(6)]],
-    tenantId: [''],
-    allocationType: ['platform' as 'platform' | 'purchased'],
-    dailyLimit: [100, [Validators.required, Validators.min(1)]],
-  });
-
-  readonly tenantQuotaForm = this.formBuilder.nonNullable.group({
-    dailyLimit: [50, [Validators.required, Validators.min(0)]],
-    allowOwnApiKey: [false],
-  });
-
-  readonly tenantCreditsForm = this.formBuilder.nonNullable.group({
-    credits: [100, [Validators.required, Validators.min(1)]],
-    planReference: ['CREDIT_TOPUP'],
-  });
-
-  readonly channelConfigForm = this.formBuilder.nonNullable.group({
-    provider: [''],
-    sender: [''],
-    endpoint: [''],
-    secretRef: [''],
-    dailyLimit: [50, [Validators.min(0)]],
-    cooldownSeconds: [60, [Validators.min(10)]],
-    allowedBySuperAdmin: [true],
-    enabled: [true],
-  });
 
   readonly formattedAdminVersion = computed(() => {
     const raw = (this.store.platformSettings()?.adminVersion || 'v1.1.0').trim();
@@ -3424,6 +3282,53 @@ export class SuperAdminPage {
   readonly pkgBtnFormTick = signal(0);
   private cmsInitialized = false;
   private pkgBtnInitialized = false;
+
+  readonly savingFraudAdmin = signal(false);
+  readonly fraudApiKeys = signal<{
+    id: string;
+    courierName: string;
+    tenantId: string | null;
+    allocationType: 'platform' | 'purchased';
+    maskedKeyPreview: string;
+    dailyLimit: number;
+    usedToday: number;
+    status: string;
+  }[]>([]);
+  readonly selectedFraudTenantId = signal<string>('');
+  readonly fraudTenantUsage = signal<{
+    quota: {
+      dailyCheckLimit: number;
+      checksUsedToday: number;
+      remainingDailyChecks: number;
+      purchasedCreditsRemaining: number;
+    };
+  } | null>(null);
+  readonly fraudTenantChannels = signal<{
+    channel: 'sms' | 'whatsapp' | 'email';
+    displayName: string;
+    allowedBySuperAdmin: boolean;
+    secretConfigured: boolean;
+    dailyCap: number;
+    status?: string;
+  }[]>([]);
+  readonly fraudChannelSecretDrafts = signal<Record<'sms' | 'whatsapp' | 'email', string>>({
+    sms: '',
+    whatsapp: '',
+    email: '',
+  });
+
+  readonly fraudKeyForm = this.formBuilder.nonNullable.group({
+    courierName: ['BD Courier', [Validators.required]],
+    allocationType: ['platform' as 'platform' | 'purchased', [Validators.required]],
+    tenantId: [''],
+    dailyLimit: [50, [Validators.required, Validators.min(1)]],
+    keyValue: ['', [Validators.required, Validators.minLength(6)]],
+  });
+
+  readonly fraudQuotaForm = this.formBuilder.nonNullable.group({
+    dailyLimit: [30, [Validators.required, Validators.min(1)]],
+    creditsToAdd: [100, [Validators.required, Validators.min(1)]],
+  });
 
   readonly savingTenantValidity = signal(false);
   readonly tenantValidityMode = signal<'SET' | 'ADD'>('SET');
@@ -3536,9 +3441,6 @@ export class SuperAdminPage {
       const isAdmin = this.fb.isSuperAdmin();
       if (isAdmin && (tab === 'overview' || tab === 'tenants' || tab === 'billing')) {
         void this.refreshSuperAdminData(false);
-      }
-      if (isAdmin && tab === 'fraud_pool') {
-        void this.loadFraudPoolAndEvents();
       }
     });
 
@@ -3739,198 +3641,6 @@ export class SuperAdminPage {
 
   selectTenantForOverride(t: Tenant): void {
     this.selectedTenant.set(t);
-    this.editingChannel.set(null);
-    void this.loadTenantFraudControls(t.id);
-  }
-
-  async loadTenantFraudControls(tenantId: string): Promise<void> {
-    this.loadingTenantFraud.set(true);
-    try {
-      const [usage, chRes] = await Promise.all([
-        this.superAdminFetch<TenantFraudUsage>(`/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/usage`, 'GET'),
-        this.superAdminFetch<{ channels?: TenantChannelState[] }>(
-          `/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/verification-channels`,
-          'GET',
-        ),
-      ]);
-      this.selectedTenantUsage.set(usage);
-      this.tenantQuotaForm.patchValue({
-        dailyLimit: usage.dailyLimit,
-        allowOwnApiKey: usage.allowOwnApiKey,
-      });
-      this.selectedTenantChannels.set(chRes.channels ?? []);
-    } catch {
-      // Non-fatal
-    } finally {
-      this.loadingTenantFraud.set(false);
-    }
-  }
-
-  async saveTenantFraudQuota(t: Tenant): Promise<void> {
-    if (this.tenantQuotaForm.invalid || this.savingTenantQuota()) return;
-    this.savingTenantQuota.set(true);
-    try {
-      const v = this.tenantQuotaForm.getRawValue();
-      const res = await this.superAdminFetch<{ usage: TenantFraudUsage }>(
-        `/api/v1/admin/tenants/${encodeURIComponent(t.id)}/quota`,
-        'POST',
-        { dailyLimit: Number(v.dailyLimit), allowOwnApiKey: Boolean(v.allowOwnApiKey) },
-      );
-      this.selectedTenantUsage.set(res.usage);
-      this.toast.show('Tenant quota updated', `${t.name}: ${res.usage.dailyLimit}/day`, 'success');
-    } catch (err) {
-      this.toast.show('Quota update failed', err instanceof Error ? err.message : 'Unable to save quota.', 'danger');
-    } finally {
-      this.savingTenantQuota.set(false);
-    }
-  }
-
-  async grantTenantFraudCredits(t: Tenant): Promise<void> {
-    if (this.tenantCreditsForm.invalid || this.savingTenantCredits()) return;
-    this.savingTenantCredits.set(true);
-    try {
-      const v = this.tenantCreditsForm.getRawValue();
-      const res = await this.superAdminFetch<{ usage: TenantFraudUsage }>(
-        `/api/v1/admin/tenants/${encodeURIComponent(t.id)}/credits`,
-        'POST',
-        { credits: Number(v.credits), planReference: v.planReference.trim() || 'CREDIT_TOPUP', allocationType: 'purchased' },
-      );
-      this.selectedTenantUsage.set(res.usage);
-      this.toast.show('Credits granted', `+${v.credits} lookup credits added to ${t.name}.`, 'success');
-    } catch (err) {
-      this.toast.show('Credit grant failed', err instanceof Error ? err.message : 'Unable to grant credits.', 'danger');
-    } finally {
-      this.savingTenantCredits.set(false);
-    }
-  }
-
-  editTenantChannel(ch: TenantChannelState): void {
-    this.editingChannel.set(ch.channel);
-    this.channelConfigForm.patchValue({
-      provider: ch.provider,
-      sender: ch.maskedSender === 'Not configured' ? '' : ch.maskedSender,
-      endpoint: '',
-      secretRef: '',
-      dailyLimit: ch.dailyLimit,
-      cooldownSeconds: ch.cooldownSeconds,
-      allowedBySuperAdmin: ch.allowedBySuperAdmin,
-      enabled: ch.enabled,
-    });
-  }
-
-  async toggleSuperAdminChannelPause(t: Tenant, ch: TenantChannelState): Promise<void> {
-    const nextAllow = !(ch.allowedBySuperAdmin && !ch.paused);
-    try {
-      const res = await this.superAdminFetch<{ policy?: { channels?: TenantChannelState[] } }>(
-        `/api/v1/admin/tenants/${encodeURIComponent(t.id)}/verification-channels/${ch.channel}`,
-        'PUT',
-        { allowedBySuperAdmin: nextAllow, paused: !nextAllow },
-      );
-      if (res.policy?.channels) {
-        this.selectedTenantChannels.set(res.policy.channels);
-      }
-      this.toast.show('Channel updated', `${ch.channel.toUpperCase()} ${nextAllow ? 'approved' : 'paused'} for ${t.name}.`, 'success');
-    } catch (err) {
-      this.toast.show('Channel update failed', err instanceof Error ? err.message : 'Unable to update channel.', 'danger');
-    }
-  }
-
-  async saveTenantChannelConfig(t: Tenant): Promise<void> {
-    const ch = this.editingChannel();
-    if (!ch || this.savingChannelConfig()) return;
-    this.savingChannelConfig.set(true);
-    try {
-      const v = this.channelConfigForm.getRawValue();
-      const payload: Record<string, unknown> = {
-        provider: v.provider.trim(),
-        dailyLimit: Number(v.dailyLimit),
-        cooldownSeconds: Number(v.cooldownSeconds),
-        allowedBySuperAdmin: Boolean(v.allowedBySuperAdmin),
-        enabled: Boolean(v.enabled),
-        paused: !v.allowedBySuperAdmin,
-      };
-      if (v.sender.trim()) payload['sender'] = v.sender.trim();
-      if (v.endpoint.trim()) payload['endpoint'] = v.endpoint.trim();
-      if (v.secretRef.trim()) payload['secretRef'] = v.secretRef.trim();
-
-      const res = await this.superAdminFetch<{ policy?: { channels?: TenantChannelState[] } }>(
-        `/api/v1/admin/tenants/${encodeURIComponent(t.id)}/verification-channels/${ch}`,
-        'PUT',
-        payload,
-      );
-      if (res.policy?.channels) {
-        this.selectedTenantChannels.set(res.policy.channels);
-      }
-      this.editingChannel.set(null);
-      this.channelConfigForm.patchValue({ secretRef: '' });
-      this.toast.show('Channel saved', `${ch.toUpperCase()} configuration updated for ${t.name}.`, 'success');
-    } catch (err) {
-      this.toast.show('Failed to save channel', err instanceof Error ? err.message : 'Unable to save channel config.', 'danger');
-    } finally {
-      this.savingChannelConfig.set(false);
-    }
-  }
-
-  async loadFraudPoolAndEvents(): Promise<void> {
-    try {
-      const [keysRes, evRes] = await Promise.all([
-        this.superAdminFetch<{ keys: MaskedApiKeyRecord[] }>('/api/v1/admin/api-keys', 'GET'),
-        this.superAdminFetch<{
-          events: GlobalFraudEventRecord[];
-          profilesCount: number;
-          crossStoreEdges: unknown[];
-        }>('/api/v1/admin/fraud/events', 'GET'),
-      ]);
-      this.apiKeyPool.set(keysRes.keys ?? []);
-      this.globalFraudEvents.set(evRes.events ?? []);
-      this.globalProfilesCount.set(Number(evRes.profilesCount ?? 0));
-      this.globalSignalEdgesCount.set((evRes.crossStoreEdges ?? []).length);
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  async addPoolApiKey(): Promise<void> {
-    if (this.apiKeyForm.invalid || this.savingApiKey()) return;
-    this.savingApiKey.set(true);
-    try {
-      const v = this.apiKeyForm.getRawValue();
-      await this.superAdminFetch('/api/v1/admin/api-keys', 'POST', {
-        courierName: v.courierName,
-        keyValue: v.keyValue,
-        tenantId: v.tenantId || null,
-        allocationType: v.allocationType,
-        dailyLimit: Number(v.dailyLimit),
-      });
-      this.apiKeyForm.patchValue({ keyValue: '' });
-      await this.loadFraudPoolAndEvents();
-      this.toast.show('API key encrypted & added', `${v.courierName} key saved to rotation pool.`, 'success');
-    } catch (err) {
-      this.toast.show('Failed to add key', err instanceof Error ? err.message : 'Unable to add API key.', 'danger');
-    } finally {
-      this.savingApiKey.set(false);
-    }
-  }
-
-  async togglePoolKeyStatus(k: MaskedApiKeyRecord): Promise<void> {
-    const nextStatus = k.status === 'paused' ? 'active' : 'paused';
-    try {
-      await this.superAdminFetch(`/api/v1/admin/api-keys/${encodeURIComponent(k.id)}`, 'PATCH', { status: nextStatus });
-      await this.loadFraudPoolAndEvents();
-      this.toast.show('Key status updated', `${k.maskedKey} → ${nextStatus}`, 'success');
-    } catch (err) {
-      this.toast.show('Failed to update key', err instanceof Error ? err.message : 'Unable to update key.', 'danger');
-    }
-  }
-
-  async revokePoolKey(k: MaskedApiKeyRecord): Promise<void> {
-    try {
-      await this.superAdminFetch(`/api/v1/admin/api-keys/${encodeURIComponent(k.id)}`, 'DELETE');
-      await this.loadFraudPoolAndEvents();
-      this.toast.show('API key revoked', k.maskedKey, 'warning');
-    } catch (err) {
-      this.toast.show('Failed to revoke key', err instanceof Error ? err.message : 'Unable to revoke key.', 'danger');
-    }
   }
 
   toggleFreeTrialEnabled(): void {
@@ -3943,79 +3653,37 @@ export class SuperAdminPage {
     this.cmsForm.controls.gracePeriodEnabled.setValue(next);
   }
 
-  private isDocNotFoundError(error: unknown): boolean {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
-        ? (error as { code: string }).code
-        : '';
-    const msg = error instanceof Error ? error.message : String(error ?? '');
-    return code === 'not-found' || msg.includes('No document to update') || msg.includes('NOT_FOUND');
-  }
-
-  private async superAdminFetch<T>(
-    path: string,
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-    body?: unknown,
-  ): Promise<T> {
-    let idToken = await this.fb.getFirebaseIdToken(false);
-    if (!idToken) {
-      idToken = await this.fb.getFirebaseIdToken(true);
-    }
+  private async patchServerTenant(storeId: string, patch: Record<string, unknown>): Promise<void> {
+    const idToken = await this.fb.getFirebaseIdToken();
     if (!idToken) throw new Error('Super Admin authentication token missing.');
-    const send = (token: string) =>
-      fetch(path, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-
-    let resp = await send(idToken);
-    if (resp.status === 401 || resp.status === 403) {
-      const refreshed = await this.fb.getFirebaseIdToken(true);
-      if (refreshed) {
-        resp = await send(refreshed);
-      }
-    }
+    const resp = await fetch(`/api/v1/super-admin/tenants/${encodeURIComponent(storeId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ patch }),
+    });
     if (!resp.ok) {
       const err = (await resp.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || 'Super Admin server request failed.');
+      throw new Error(err.error || 'Failed to update server-backed store.');
     }
-    return (await resp.json()) as T;
-  }
-
-  private async patchServerTenant(storeId: string, patch: Record<string, unknown>): Promise<void> {
-    await this.superAdminFetch(`/api/v1/super-admin/tenants/${encodeURIComponent(storeId)}`, 'PATCH', { patch });
   }
 
   async toggleDomainVerified(t: Tenant): Promise<void> {
     const next = !t.domainVerified;
-    try {
-      if (t.storageSource === 'SERVER') {
-        await this.patchServerTenant(t.id, { domainVerified: next });
-      } else {
-        try {
-          await this.fb.updateDocData('tenants', t.id, {
-            domainVerified: next,
-            updatedAt: this.fb.serverTime(),
-          });
-        } catch (err) {
-          if (this.fb.isPermissionDeniedError(err)) {
-            await this.patchServerTenant(t.id, { domainVerified: next });
-          } else {
-            throw err;
-          }
-        }
-      }
-      const u = this.fb.currentUser();
-      if (u) await this.store.refreshUserContext(u.uid, true);
-      this.selectedTenant.set(this.store.allTenants().find((x) => x.id === t.id) ?? null);
-      this.toast.show(next ? 'Custom domain verified' : 'Domain verification paused', t.name, 'success');
-    } catch (err) {
-      this.toast.show('Domain update failed', err instanceof Error ? err.message : 'Unable to update domain.', 'danger');
+    if (t.storageSource === 'SERVER') {
+      await this.patchServerTenant(t.id, { domainVerified: next });
+    } else {
+      await this.fb.updateDocData('tenants', t.id, {
+        domainVerified: next,
+        updatedAt: this.fb.serverTime(),
+      });
     }
+    const u = this.fb.currentUser();
+    if (u) await this.store.refreshUserContext(u.uid, true);
+    this.selectedTenant.set(this.store.allTenants().find((x) => x.id === t.id) ?? null);
+    this.toast.show(next ? 'Custom domain verified' : 'Domain verification paused', t.name, 'success');
   }
 
   tenantLifecycleFor(t: Tenant) {
@@ -4254,57 +3922,39 @@ export class SuperAdminPage {
     if (this.pkgForm.invalid) return;
     const v = this.pkgForm.getRawValue();
     const id = sanitizeId(v.id);
-    try {
-      let existing = this.store.packages().find((p) => p.id === id);
-      try {
-        const fsDoc = await this.fb.getDocDataFromServer<SubscriptionPackage>('packages', id);
-        if (fsDoc) existing = fsDoc;
-      } catch {
-        // Fallback to local/server-merged package snapshot when Firestore read is denied
-      }
-      const visual = resolvePackageVisual({ id, name: v.name.trim(), nameBn: v.nameBn.trim(), icon: v.icon.trim() });
-      const basePayload = {
-        id,
-        name: v.name.trim(),
-        nameBn: v.nameBn.trim() || visual.nameBn,
-        icon: v.icon.trim() || visual.icon,
-        audience: existing?.audience ?? 'Custom subscription plan',
-        monthlyPriceBdt: Number(v.monthlyPriceBdt),
-        yearlyPriceBdt: Number(v.yearlyPriceBdt),
-        productLimit: Number(v.productLimit),
-        monthlyOrderLimit: Number(v.monthlyOrderLimit),
-        staffLimit: Number(v.staffLimit),
-        featureKeys: Array.from(this.selectedPkgFeatures()),
-        isPopular: existing?.isPopular ?? false,
-        sortOrder: existing?.sortOrder ?? 10,
-        ...(existing?.buttonColorMode ? { buttonColorMode: existing.buttonColorMode } : {}),
-        ...(existing?.buttonColorStart ? { buttonColorStart: existing.buttonColorStart } : {}),
-        ...(existing?.buttonColorEnd ? { buttonColorEnd: existing.buttonColorEnd } : {}),
-        ...(existing?.buttonBorderColor ? { buttonBorderColor: existing.buttonBorderColor } : {}),
-        ...(typeof existing?.buttonBorderRadiusPx === 'number' ? { buttonBorderRadiusPx: existing.buttonBorderRadiusPx } : {}),
-        ...(typeof existing?.buttonEffectEnabled === 'boolean' ? { buttonEffectEnabled: existing.buttonEffectEnabled } : {}),
-        ...(existing?.buttonEffectStyle ? { buttonEffectStyle: existing.buttonEffectStyle } : {}),
-        active: true,
-      };
-
-      try {
-        await this.fb.setDocData('packages', id, {
-          ...basePayload,
-          createdAt: existing?.createdAt ?? this.fb.serverTime(),
-          updatedAt: this.fb.serverTime(),
-        });
-      } catch (err) {
-        if (!this.fb.isPermissionDeniedError(err)) throw err;
-        await this.superAdminFetch(`/api/v1/super-admin/packages/${encodeURIComponent(id)}`, 'PUT', basePayload);
-      }
-
-      await this.store.refreshPublicCatalog();
-      const u = this.fb.currentUser();
-      if (u) await this.store.refreshUserContext(u.uid, true);
-      this.toast.show('Package saved', v.name, 'success');
-    } catch (err) {
-      this.toast.show('Failed to save package', err instanceof Error ? err.message : 'Unable to save package.', 'danger');
-    }
+    const existing =
+      (await this.fb.getDocDataFromServer<SubscriptionPackage>('packages', id)) ??
+      this.store.packages().find((p) => p.id === id);
+    const visual = resolvePackageVisual({ id, name: v.name.trim(), nameBn: v.nameBn.trim(), icon: v.icon.trim() });
+    await this.fb.setDocData('packages', id, {
+      id,
+      name: v.name.trim(),
+      nameBn: v.nameBn.trim() || visual.nameBn,
+      icon: v.icon.trim() || visual.icon,
+      audience: existing?.audience ?? 'Custom subscription plan',
+      monthlyPriceBdt: Number(v.monthlyPriceBdt),
+      yearlyPriceBdt: Number(v.yearlyPriceBdt),
+      productLimit: Number(v.productLimit),
+      monthlyOrderLimit: Number(v.monthlyOrderLimit),
+      staffLimit: Number(v.staffLimit),
+      featureKeys: Array.from(this.selectedPkgFeatures()),
+      isPopular: existing?.isPopular ?? false,
+      sortOrder: existing?.sortOrder ?? 10,
+      ...(existing?.buttonColorMode ? { buttonColorMode: existing.buttonColorMode } : {}),
+      ...(existing?.buttonColorStart ? { buttonColorStart: existing.buttonColorStart } : {}),
+      ...(existing?.buttonColorEnd ? { buttonColorEnd: existing.buttonColorEnd } : {}),
+      ...(existing?.buttonBorderColor ? { buttonBorderColor: existing.buttonBorderColor } : {}),
+      ...(typeof existing?.buttonBorderRadiusPx === 'number' ? { buttonBorderRadiusPx: existing.buttonBorderRadiusPx } : {}),
+      ...(typeof existing?.buttonEffectEnabled === 'boolean' ? { buttonEffectEnabled: existing.buttonEffectEnabled } : {}),
+      ...(existing?.buttonEffectStyle ? { buttonEffectStyle: existing.buttonEffectStyle } : {}),
+      active: true,
+      createdAt: existing?.createdAt ?? this.fb.serverTime(),
+      updatedAt: this.fb.serverTime(),
+    });
+    await this.store.refreshPublicCatalog();
+    const u = this.fb.currentUser();
+    if (u) await this.store.refreshUserContext(u.uid, true);
+    this.toast.show('Package saved', v.name, 'success');
   }
 
   pkgButtonStyleFor(pkg: SubscriptionPackage) {
@@ -4447,44 +4097,10 @@ export class SuperAdminPage {
 
     this.savingPkgBtnColor.set(true);
     try {
-      try {
-        await this.fb.updateDocData('packages', target.id, {
-          ...stylePatch,
-          updatedAt: this.fb.serverTime(),
-        });
-      } catch (fsErr) {
-        if (this.isDocNotFoundError(fsErr)) {
-          try {
-            await this.fb.setDocData(
-              'packages',
-              target.id,
-              {
-                ...target,
-                ...stylePatch,
-                createdAt: this.fb.serverTime(),
-                updatedAt: this.fb.serverTime(),
-              },
-              OperationType.CREATE,
-            );
-          } catch (createErr) {
-            if (!this.fb.isPermissionDeniedError(createErr)) throw createErr;
-            await this.superAdminFetch(
-              `/api/v1/super-admin/packages/${encodeURIComponent(target.id)}`,
-              'PUT',
-              { ...target, ...stylePatch },
-            );
-          }
-        } else if (this.fb.isPermissionDeniedError(fsErr)) {
-          await this.superAdminFetch(
-            `/api/v1/super-admin/packages/${encodeURIComponent(target.id)}`,
-            'PUT',
-            { ...target, ...stylePatch },
-          );
-        } else {
-          throw fsErr;
-        }
-      }
-
+      await this.fb.updateDocData('packages', target.id, {
+        ...stylePatch,
+        updatedAt: this.fb.serverTime(),
+      });
       this.store.patchLocalPackage(target.id, stylePatch);
       this.pkgBtnForm.patchValue(stylePatch, { emitEvent: false });
       this.pkgBtnForm.markAsPristine();
@@ -4523,8 +4139,7 @@ export class SuperAdminPage {
     if (this.featForm.invalid) return;
     const v = this.featForm.getRawValue();
     const key = sanitizeId(v.key).replace(/-/g, '_');
-    const existing = this.store.features().find((f) => f.key === key);
-    const payload = {
+    await this.fb.setDocData('features', key, {
       key,
       name: v.name.trim(),
       category: v.category,
@@ -4532,35 +4147,22 @@ export class SuperAdminPage {
       icon: v.icon.trim(),
       routePath: v.routePath.trim(),
       addonPriceBdt: Number(v.addonPriceBdt),
-      billingCycle: 'MONTHLY' as const,
+      billingCycle: 'MONTHLY',
       previewSummary: v.description.trim(),
-      sortOrder: existing?.sortOrder ?? this.store.features().length + 1,
+      sortOrder: this.store.features().length + 1,
       active: true,
-    };
-    try {
-      try {
-        await this.fb.setDocData('features', key, {
-          ...payload,
-          updatedAt: this.fb.serverTime(),
-        });
-      } catch (err) {
-        if (!this.fb.isPermissionDeniedError(err)) throw err;
-        await this.superAdminFetch(`/api/v1/super-admin/features/${encodeURIComponent(key)}`, 'PUT', payload);
-      }
-      await this.store.refreshPublicCatalog();
-      const u = this.fb.currentUser();
-      if (u) await this.store.refreshUserContext(u.uid, true);
-      this.toast.show('Feature registered', `${v.name} (${key})`, 'success');
-    } catch (err) {
-      this.toast.show('Failed to save feature', err instanceof Error ? err.message : 'Unable to save feature.', 'danger');
-    }
+      updatedAt: this.fb.serverTime(),
+    });
+    const u = this.fb.currentUser();
+    if (u) await this.store.refreshUserContext(u.uid, true);
+    this.toast.show('Feature registered', `${v.name} (${key})`, 'success');
   }
 
   async saveBlock(): Promise<void> {
     if (this.blockForm.invalid) return;
     const v = this.blockForm.getRawValue();
     const id = sanitizeId(v.id);
-    const payload = {
+    await this.fb.setDocData('themeBlocks', id, {
       id,
       slot: v.slot,
       variantKey: id.replace(/^(header|slider|cat|card|footer)_?/, '') || id,
@@ -4569,25 +4171,12 @@ export class SuperAdminPage {
       tier: v.tier,
       unlockPriceBdt: Number(v.unlockPriceBdt),
       active: true,
-    };
-    try {
-      try {
-        await this.fb.setDocData('themeBlocks', id, {
-          ...payload,
-          updatedAt: this.fb.serverTime(),
-        });
-      } catch (err) {
-        if (!this.fb.isPermissionDeniedError(err)) throw err;
-        await this.superAdminFetch(`/api/v1/super-admin/theme-blocks/${encodeURIComponent(id)}`, 'PUT', payload);
-      }
-      await this.store.refreshPublicCatalog();
-      const u = this.fb.currentUser();
-      if (u) await this.store.refreshUserContext(u.uid, true);
-      this.blockForm.reset({ id: '', slot: 'HEADER', name: '', tier: 'FREE', unlockPriceBdt: 0 });
-      this.toast.show('Theme block saved', v.name, 'success');
-    } catch (err) {
-      this.toast.show('Failed to save block', err instanceof Error ? err.message : 'Unable to save theme block.', 'danger');
-    }
+      updatedAt: this.fb.serverTime(),
+    });
+    const u = this.fb.currentUser();
+    if (u) await this.store.refreshUserContext(u.uid, true);
+    this.blockForm.reset({ id: '', slot: 'HEADER', name: '', tier: 'FREE', unlockPriceBdt: 0 });
+    this.toast.show('Theme block saved', v.name, 'success');
   }
 
   async approveBilling(req: SubscriptionRequest): Promise<void> {
@@ -4778,15 +4367,10 @@ export class SuperAdminPage {
 
     this.savingCms.set(true);
     try {
-      try {
-        await this.fb.setDocData('platformSettings', 'global', {
-          ...payload,
-          updatedAt: this.fb.serverTime(),
-        });
-      } catch (err) {
-        if (!this.fb.isPermissionDeniedError(err)) throw err;
-        await this.superAdminFetch('/api/v1/super-admin/platform-settings', 'PUT', payload);
-      }
+      await this.fb.setDocData('platformSettings', 'global', {
+        ...payload,
+        updatedAt: this.fb.serverTime(),
+      });
 
       this.store.setLocalPlatformSettings(payload);
       this.cmsForm.patchValue(
@@ -4810,7 +4394,7 @@ export class SuperAdminPage {
     } catch (err) {
       this.toast.show(
         this.i18n.bi('Failed to save settings', 'সেটিংস সেভ ব্যর্থ হয়েছে'),
-        err instanceof Error ? err.message : 'Unable to save platform settings.',
+        err instanceof Error ? err.message : 'Unable to save platform settings to Firestore.',
         'danger',
       );
     } finally {
@@ -4822,61 +4406,268 @@ export class SuperAdminPage {
     if (this.fontForm.invalid) return;
     const v = this.fontForm.getRawValue();
     const id = `font_${sanitizeId(v.familyName)}`;
-    const payload = {
+    await this.fb.setDocData('customFonts', id, {
       id,
-      scope: 'PLATFORM' as const,
+      scope: 'PLATFORM',
       language: v.language,
       familyName: v.familyName.trim(),
       sourceType: v.sourceType,
       fontUrl: v.fontUrl.trim(),
       active: true,
-    };
-    try {
-      try {
-        await this.fb.setDocData('customFonts', id, {
-          ...payload,
-          createdAt: this.fb.serverTime(),
-        });
-      } catch (err) {
-        if (!this.fb.isPermissionDeniedError(err)) throw err;
-        await this.superAdminFetch(`/api/v1/super-admin/custom-fonts/${encodeURIComponent(id)}`, 'PUT', payload);
-      }
-      await this.store.refreshPublicCatalog();
-      this.fontForm.reset({ language: 'BN', sourceType: 'WOFF2_URL', familyName: '', fontUrl: '' });
-      this.toast.show('Custom font registered', v.familyName, 'success');
-    } catch (err) {
-      this.toast.show('Failed to register font', err instanceof Error ? err.message : 'Unable to register font.', 'danger');
-    }
+      createdAt: this.fb.serverTime(),
+    });
+    await this.store.refreshPublicCatalog();
+    this.fontForm.reset({ language: 'BN', sourceType: 'WOFF2_URL', familyName: '', fontUrl: '' });
+    this.toast.show('Custom font registered', v.familyName, 'success');
   }
 
   async resolveTicket(tk: SupportTicket): Promise<void> {
-    const reply = 'Reviewed by Super Admin engineering team and resolved.';
+    await this.fb.updateDocData('supportTickets', tk.id, {
+      status: 'RESOLVED',
+      adminReply: 'Reviewed by Super Admin engineering team and resolved.',
+      updatedAt: this.fb.serverTime(),
+    });
+    const u = this.fb.currentUser();
+    if (u) await this.store.refreshUserContext(u.uid, true);
+    this.toast.show('Ticket resolved', tk.subject, 'success');
+  }
+
+  private async getSuperAdminHeaders(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     try {
-      if (tk.storageSource === 'SERVER') {
-        await this.superAdminFetch(`/api/v1/super-admin/support-tickets/${encodeURIComponent(tk.id)}`, 'PATCH', {
-          status: 'RESOLVED',
-          adminReply: reply,
-        });
-      } else {
-        try {
-          await this.fb.updateDocData('supportTickets', tk.id, {
-            status: 'RESOLVED',
-            adminReply: reply,
-            updatedAt: this.fb.serverTime(),
-          });
-        } catch (err) {
-          if (!this.fb.isPermissionDeniedError(err)) throw err;
-          await this.superAdminFetch(`/api/v1/super-admin/support-tickets/${encodeURIComponent(tk.id)}`, 'PATCH', {
-            status: 'RESOLVED',
-            adminReply: reply,
-          });
+      const token = await this.fb.auth.currentUser?.getIdToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    } catch {
+      // Ignore
+    }
+    return headers;
+  }
+
+  openFraudAdminTab(): void {
+    this.settingsSubTab.set('fraud');
+    void this.loadFraudAdminWorkspace();
+  }
+
+  async loadFraudAdminWorkspace(): Promise<void> {
+    const firstTenant = this.store.allTenants()[0]?.id || 'default_store';
+    if (!this.selectedFraudTenantId()) {
+      this.selectedFraudTenantId.set(firstTenant);
+    }
+    const tenantId = this.selectedFraudTenantId() || firstTenant;
+    const headers = await this.getSuperAdminHeaders();
+
+    try {
+      const [keysResp, usageResp, chResp] = await Promise.all([
+        fetch('/api/v1/admin/api-keys', { headers }),
+        fetch(`/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/usage`, { headers }),
+        fetch(`/api/v1/admin/fraud-channels/${encodeURIComponent(tenantId)}`, { headers }),
+      ]);
+      if (keysResp.ok) {
+        const kd = (await keysResp.json()) as {
+          keys?: {
+            id: string;
+            courierName: string;
+            tenantId: string | null;
+            allocationType: 'platform' | 'purchased';
+            maskedKeyPreview: string;
+            dailyLimit: number;
+            usedToday: number;
+            status: string;
+          }[];
+        };
+        if (Array.isArray(kd.keys)) this.fraudApiKeys.set(kd.keys);
+      }
+      if (usageResp.ok) {
+        const ud = (await usageResp.json()) as {
+          quota?: {
+            dailyCheckLimit: number;
+            checksUsedToday: number;
+            remainingDailyChecks: number;
+            purchasedCreditsRemaining: number;
+          };
+        };
+        if (ud.quota) {
+          this.fraudTenantUsage.set({ quota: ud.quota });
+          this.fraudQuotaForm.patchValue({ dailyLimit: ud.quota.dailyCheckLimit });
         }
       }
-      const u = this.fb.currentUser();
-      if (u) await this.store.refreshUserContext(u.uid, true);
-      this.toast.show('Ticket resolved', tk.subject, 'success');
+      if (chResp.ok) {
+        const cd = (await chResp.json()) as {
+          channels?: {
+            channel: 'sms' | 'whatsapp' | 'email';
+            displayName: string;
+            allowedBySuperAdmin: boolean;
+            secretConfigured: boolean;
+            dailyCap: number;
+          }[];
+        };
+        if (Array.isArray(cd.channels)) this.fraudTenantChannels.set(cd.channels);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  onSelectFraudTenant(tenantId: string): void {
+    this.selectedFraudTenantId.set(tenantId);
+    void this.loadFraudAdminWorkspace();
+  }
+
+  async addFraudApiKey(): Promise<void> {
+    if (this.fraudKeyForm.invalid || this.savingFraudAdmin()) return;
+    this.savingFraudAdmin.set(true);
+    try {
+      const v = this.fraudKeyForm.getRawValue();
+      const headers = await this.getSuperAdminHeaders();
+      const resp = await fetch('/api/v1/admin/api-keys', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          courierName: v.courierName,
+          allocationType: v.allocationType,
+          tenantId: v.tenantId.trim() || null,
+          dailyLimit: Number(v.dailyLimit),
+          keyValue: v.keyValue.trim(),
+        }),
+      });
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Failed to add key');
+      }
+      this.fraudKeyForm.patchValue({ keyValue: '' });
+      await this.loadFraudAdminWorkspace();
+      this.toast.show('API Key encrypted & added', v.courierName, 'success');
     } catch (err) {
-      this.toast.show('Failed to resolve ticket', err instanceof Error ? err.message : 'Unable to update ticket.', 'danger');
+      this.toast.show('Error', err instanceof Error ? err.message : 'Unable to save key', 'danger');
+    } finally {
+      this.savingFraudAdmin.set(false);
+    }
+  }
+
+  async toggleFraudKeyStatus(key: { id: string; status: string }): Promise<void> {
+    const nextStatus = key.status === 'active' ? 'paused' : 'active';
+    const headers = await this.getSuperAdminHeaders();
+    const resp = await fetch(`/api/v1/admin/api-keys/${encodeURIComponent(key.id)}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    if (resp.ok) {
+      await this.loadFraudAdminWorkspace();
+      this.toast.show('Pool key updated', `Status: ${nextStatus}`, 'default');
+    }
+  }
+
+  async revokeFraudKey(id: string): Promise<void> {
+    const headers = await this.getSuperAdminHeaders();
+    const resp = await fetch(`/api/v1/admin/api-keys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers,
+    });
+    if (resp.ok) {
+      await this.loadFraudAdminWorkspace();
+      this.toast.show('API Key revoked', id, 'warning');
+    }
+  }
+
+  async saveTenantQuota(): Promise<void> {
+    const tenantId = this.selectedFraudTenantId();
+    if (!tenantId || this.savingFraudAdmin()) return;
+    this.savingFraudAdmin.set(true);
+    try {
+      const headers = await this.getSuperAdminHeaders();
+      const resp = await fetch(`/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/quota`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          dailyLimit: Number(this.fraudQuotaForm.controls.dailyLimit.getRawValue()),
+        }),
+      });
+      if (resp.ok) {
+        await this.loadFraudAdminWorkspace();
+        this.toast.show('Daily quota updated', tenantId, 'success');
+      }
+    } finally {
+      this.savingFraudAdmin.set(false);
+    }
+  }
+
+  async grantTenantCredits(): Promise<void> {
+    const tenantId = this.selectedFraudTenantId();
+    if (!tenantId || this.savingFraudAdmin()) return;
+    this.savingFraudAdmin.set(true);
+    try {
+      const headers = await this.getSuperAdminHeaders();
+      const credits = Number(this.fraudQuotaForm.controls.creditsToAdd.getRawValue());
+      const resp = await fetch(`/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/credits`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ credits, planReference: 'SUPER_ADMIN_GRANT' }),
+      });
+      if (resp.ok) {
+        await this.loadFraudAdminWorkspace();
+        this.toast.show('Credits granted', `+${credits} checks`, 'success');
+      }
+    } finally {
+      this.savingFraudAdmin.set(false);
+    }
+  }
+
+  async toggleSuperAdminChannelAllowance(
+    channel: 'sms' | 'whatsapp' | 'email',
+    allowedBySuperAdmin: boolean,
+  ): Promise<void> {
+    const tenantId = this.selectedFraudTenantId();
+    if (!tenantId) return;
+    const headers = await this.getSuperAdminHeaders();
+    const resp = await fetch(
+      `/api/v1/admin/fraud-channels/${encodeURIComponent(tenantId)}/${encodeURIComponent(channel)}`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ allowedBySuperAdmin }),
+      },
+    );
+    if (resp.ok) {
+      await this.loadFraudAdminWorkspace();
+      this.toast.show(
+        `${channel.toUpperCase()} channel ${allowedBySuperAdmin ? 'allowed' : 'locked'}`,
+        tenantId,
+        'success',
+      );
+    }
+  }
+
+  setFraudChannelSecretDraft(channel: 'sms' | 'whatsapp' | 'email', value: string): void {
+    this.fraudChannelSecretDrafts.update((prev) => ({ ...prev, [channel]: value }));
+  }
+
+  async saveSuperAdminChannelSecret(channel: 'sms' | 'whatsapp' | 'email'): Promise<void> {
+    const tenantId = this.selectedFraudTenantId();
+    const secretValue = this.fraudChannelSecretDrafts()[channel].trim();
+    if (!tenantId || !secretValue || this.savingFraudAdmin()) return;
+    this.savingFraudAdmin.set(true);
+    try {
+      const headers = await this.getSuperAdminHeaders();
+      const resp = await fetch(
+        `/api/v1/admin/fraud-channels/${encodeURIComponent(tenantId)}/${encodeURIComponent(channel)}`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ secretValue, allowedBySuperAdmin: true }),
+        },
+      );
+      if (!resp.ok) {
+        const err = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Failed to save channel token');
+      }
+      this.setFraudChannelSecretDraft(channel, '');
+      await this.loadFraudAdminWorkspace();
+      this.toast.show(`${channel.toUpperCase()} token encrypted & activated`, tenantId, 'success');
+    } catch (err) {
+      this.toast.show('Error', err instanceof Error ? err.message : 'Unable to save token', 'danger');
+    } finally {
+      this.savingFraudAdmin.set(false);
     }
   }
 }

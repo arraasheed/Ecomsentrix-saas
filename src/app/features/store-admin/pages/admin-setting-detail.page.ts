@@ -1306,10 +1306,8 @@ export class AdminSettingDetailPage {
   async saveFraudSettings(): Promise<void> {
     if (!this.guardUnlocked()) return;
     const v = this.fraudForm.getRawValue();
-    const existingCfg = this.saas.activeTenant()?.fraudPublicConfig;
     await this.tenantAdmin.updateTenantSettings({
       fraudPublicConfig: {
-        ...existingCfg,
         enabled: v.enabled,
         autoCheckOnCheckout: v.autoCheckOnCheckout,
         minSafeSuccessRate: Number(v.minSafeSuccessRate),

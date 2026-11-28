@@ -830,7 +830,7 @@ function bdMobileValidator(control: AbstractControl): ValidationErrors | null {
                         @if (fb.pendingPreviewOtp(); as demoCode) {
                           <div class="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
                             <span>
-                              Auto-Generated Verification Code:
+                              Verification Code:
                               <strong class="ml-1 font-mono text-xs tracking-widest text-slate-950">{{ demoCode }}</strong>
                             </span>
                             <button
@@ -1396,10 +1396,6 @@ export class SignupPage implements OnInit {
       const { email, password, rememberMe } = this.signInForm.getRawValue();
       const user = await this.fb.signInWithEmail(email, password, rememberMe);
       if (user) {
-        const demoCode = this.fb.pendingPreviewOtp();
-        if (demoCode && !user.emailVerified) {
-          this.otpForm.reset({ code: demoCode });
-        }
         this.toast.show('Signed in', `Welcome back, ${user.displayName || user.email}`, 'success');
         if (this.fb.isSuperAdmin()) {
           await this.router.navigateByUrl('/super-admin');
@@ -1434,10 +1430,10 @@ export class SignupPage implements OnInit {
         mobile: bdPhone,
         password,
       });
-      this.otpForm.reset({ code: this.fb.pendingPreviewOtp() ?? '' });
+      this.otpForm.reset({ code: '' });
       this.toast.show(
         'Account created',
-        'Temporary verification code generated — verify to launch your store.',
+        'Verify your email to complete signup and launch your store.',
         'success',
       );
     } catch (err) {
@@ -1565,11 +1561,7 @@ export class SignupPage implements OnInit {
     this.errorMsg.set(null);
     try {
       if (this.store.packages().length === 0 && this.fb.isSuperAdmin()) {
-        try {
-          await this.store.bootstrapPlatformCatalog();
-        } catch {
-          // Continue with default packages / server store fallback if Firestore rules are not deployed yet
-        }
+        await this.store.bootstrapPlatformCatalog();
       }
       const tenant = await this.store.createStore({
         storeName: v.storeName,
