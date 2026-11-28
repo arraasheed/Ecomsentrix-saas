@@ -8,6 +8,7 @@ const STORAGE_KEY = 'ecomsentrix_admin_lang';
 const DICT: Record<string, { en: string; bn: string }> = {
   // Shell Navigation
   'nav.dashboard': { en: 'Dashboard', bn: 'ড্যাশবোর্ড' },
+  'nav.analytics': { en: 'Analytics', bn: 'অ্যানালিটিক্স' },
   'nav.orders': { en: 'Orders', bn: 'অর্ডার' },
   'nav.orders_all': { en: 'All Orders', bn: 'সকল অর্ডার' },
   'nav.orders_incomplete': { en: 'Incomplete Orders', bn: 'অসম্পূর্ণ অর্ডার' },
@@ -38,6 +39,7 @@ const DICT: Record<string, { en: string; bn: string }> = {
   'nav.requisitions': { en: 'Requisitions', bn: 'রিকুইজিশন' },
   'nav.stock_adjustment': { en: 'Stock Adjustment', bn: 'স্টক অ্যাডজাস্টমেন্ট' },
   'nav.damage_inventory': { en: 'Damage Inventory', bn: 'ড্যামেজ ইনভেন্টরি' },
+  'nav.billing': { en: 'Billing', bn: 'বিলিং' },
   'nav.notifications': { en: 'Notifications', bn: 'নোটিফিকেশন' },
   'nav.support_staff': { en: 'Support & Staff', bn: 'সাপোর্ট ও স্টাফ' },
   'nav.support_tickets': { en: 'Support Tickets', bn: 'সাপোর্ট টিকিট' },
@@ -62,7 +64,9 @@ const DICT: Record<string, { en: string; bn: string }> = {
   'shell.super': { en: 'Super', bn: 'সুপার' },
   'shell.sign_out': { en: 'Sign Out', bn: 'লগ আউট' },
   'shell.admin_panel': { en: 'Admin panel', bn: 'অ্যাডমিন প্যানেল' },
-  'shell.up_to_date': { en: 'Panel up to date', bn: 'প্যানেল আপডেটেড' },
+  'shell.panel_current_ver': { en: 'Current version', bn: 'বর্তমান ভার্সন' },
+  'shell.up_to_date': { en: 'Panel up to date', bn: 'প্যানেল আপ টু ডেট' },
+  'shell.new_update_available': { en: 'New update available', bn: 'নতুন আপডেট পাওয়া গেছে' },
   'shell.update_ready': { en: 'Update ready', bn: 'নতুন আপডেট প্রস্তুত' },
   'shell.check_ota': { en: 'Check OTA', bn: 'OTA চেক' },
   'shell.install': { en: 'Install', bn: 'ইনস্টল' },
@@ -70,12 +74,12 @@ const DICT: Record<string, { en: string; bn: string }> = {
   'shell.update_subtitle': { en: 'A new version is ready to install.', bn: 'নতুন ভার্সন ইনস্টল করার জন্য প্রস্তুত।' },
   'shell.current_ver': { en: 'CURRENT VERSION', bn: 'বর্তমান ভার্সন' },
   'shell.latest_ver': { en: 'APP LATEST VERSION', bn: 'নতুন ভার্সন' },
-  'shell.update_now': { en: 'Update now', bn: 'এখনই আপডেট করুন' },
-  'shell.updating': { en: 'Updating panel...', bn: 'আপডেট হচ্ছে...' },
+  'shell.update_now': { en: 'Update Now', bn: 'এখনই আপডেট করুন' },
+  'shell.updating': { en: 'Updating...', bn: 'আপডেট হচ্ছে...' },
   'shell.not_now': { en: 'Not now', bn: 'পরে করব' },
 
   // Dashboard Page
-  'dash.title': { en: 'Dashboard Overview', bn: 'ড্যাশবোর্ড ওভারভিউ' },
+  'dash.title': { en: 'Overview', bn: 'ওভারভিউ' },
   'dash.subtitle': {
     en: 'Real-time order velocity, courier mix, and profit snapshot for',
     bn: 'রিয়েল-টাইম অর্ডার, কুরিয়ার অবস্থা ও লাভের সারসংক্ষেপ —',
@@ -136,8 +140,14 @@ const DICT: Record<string, { en: string; bn: string }> = {
     bn: 'এখনও কোনো প্যাকেজ বা ফিচার আনলক অনুরোধ পাঠানো হয়নি।',
   },
 
-  // Super Admin
-  'sa.title': { en: 'Ecomsentrix Super Admin', bn: 'ইকোসেন্ট্রিক্স সুপার অ্যাডমিন' },
+  // Super Admin & Sidebar Sections
+  'sec.overview': { en: 'OVERVIEW', bn: 'ওভারভিউ' },
+  'sec.store': { en: 'STORE', bn: 'স্টোর' },
+  'sec.growth': { en: 'SHIELD & PIXEL', bn: 'শিল্ড ও পিক্সেল' },
+  'sec.design': { en: 'DESIGN', bn: 'ডিজাইন' },
+  'sec.finance': { en: 'FINANCE & ERP', bn: 'ফিন্যান্স ও ERP' },
+  'sec.admin': { en: 'ADMIN', bn: 'অ্যাডমিন' },
+  'sa.title': { en: 'Ecomsentrix', bn: 'ইকোসেন্ট্রিক্স' },
   'sa.sync_catalog': { en: 'Sync Default Catalog', bn: 'ডিফল্ট ক্যাটালগ সিঙ্ক' },
   'sa.syncing': { en: 'Syncing...', bn: 'সিঙ্ক হচ্ছে...' },
   'sa.open_store_admin': { en: 'Open Store Admin', bn: 'স্টোর অ্যাডমিন খুলুন' },

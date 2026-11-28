@@ -19,12 +19,7 @@ type SuppliersTab = 'suppliers' | 'direct-purchase' | 'history' | 'requisitions'
     <div class="space-y-6">
       <!-- Page Header + Workspace Tabs -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">{{ i18n.bi('Suppliers, Purchases & Requisitions', 'সাপ্লায়ার, ক্রয় ও রিকুইজিশন') }}</h1>
-          <p class="text-xs text-zinc-500">
-            {{ i18n.bi('Manage wholesale vendors, direct stock purchases, supplier returns, and internal restock requisitions.', 'হোলসেল সাপ্লায়ার, সরাসরি স্টক ক্রয়, সাপ্লায়ার রিটার্ন ও রিস্টক রিকুইজিশন পরিচালনা করুন।') }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">{{ i18n.bi('Suppliers', 'সাপ্লায়ার') }}</h1>
 
         <div class="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white p-1 text-xs">
           @for (tab of tabs; track tab.id) {

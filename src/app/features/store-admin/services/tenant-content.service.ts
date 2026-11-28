@@ -40,7 +40,7 @@ export class TenantContentService {
       const user = this.fb.currentUser();
 
       if (!ready) return;
-      if (!tenant || !user || !user.emailVerified) {
+      if (!tenant || !user || !user.emailVerified || !this.fb.isFirebaseNativeAuth()) {
         this.clearListeners();
         return;
       }

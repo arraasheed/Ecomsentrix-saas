@@ -31,7 +31,14 @@ const FALLBACK_FUNNEL_IMG = '/src/assets/images/product_leather_bag_179504250776
   imports: [ReactiveFormsModule, RouterLink, MatIconModule, DecimalPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="min-h-screen bg-[#fafaf9] text-zinc-950" [style.font-family]="storeFontStack()">
+    <div
+      class="min-h-screen bg-[#fafaf9] text-zinc-950"
+      [style.font-family]="storeFontStack()"
+      [style.--brand-primary]="accentColor()"
+      [style.--brand-accent]="accentColor()"
+      [style.--color-primary]="accentColor()"
+      [style.--color-ring]="accentColor()"
+    >
       @if (loading()) {
         <div class="mx-auto max-w-5xl px-6 py-16 space-y-6">
           <div class="h-10 w-64 animate-pulse rounded-lg bg-zinc-200"></div>

@@ -48,9 +48,9 @@ const SETTING_TO_FEATURE_KEY: Record<string, string> = {
       <!-- Top Back Bar -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2 text-xs text-zinc-500">
-          <a routerLink="/admin/settings/all-settings" class="inline-flex items-center gap-1 font-medium text-zinc-800 hover:text-zinc-950">
+          <a routerLink="/admin/feature-hub" class="inline-flex items-center gap-1 font-medium text-zinc-800 hover:text-zinc-950">
             <mat-icon class="!text-[16px] !w-4 !h-4">arrow_back</mat-icon>
-            <span>All Settings</span>
+            <span>Advance Feature Hub</span>
           </a>
           <span>/</span>
           <span class="font-semibold text-zinc-950">{{ sectionTitle() }}</span>
@@ -58,15 +58,20 @@ const SETTING_TO_FEATURE_KEY: Record<string, string> = {
 
         @if (requiredFeature(); as feat) {
           @if (!featureUnlocked()) {
-            <span class="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+            <a
+              [routerLink]="['/admin/feature-hub']"
+              [queryParams]="{ unlock: feat.key }"
+              class="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition-colors"
+            >
               <mat-icon class="!text-[14px] !w-3.5 !h-3.5">lock</mat-icon>
-              <span>Locked Module (Preview Mode) — Unlock in Settings Hub</span>
-            </span>
+              <span>Locked Module (Preview Mode) — Unlock ৳{{ feat.addonPriceBdt | number }}/mo</span>
+            </a>
           }
         }
       </div>
 
       <!-- SECTION ROUTING -->
+      <div [class]="!featureUnlocked() ? 'pointer-events-none select-none opacity-95' : ''">
       @switch (activeSection()) {
         <!-- 1. DELIVERY CHARGE -->
         @case ('delivery-charge') {
@@ -982,6 +987,7 @@ const SETTING_TO_FEATURE_KEY: Record<string, string> = {
           </form>
         }
       }
+      </div>
     </div>
   `,
 })
@@ -1238,7 +1244,21 @@ export class AdminSettingDetailPage {
     });
   }
 
+  private guardUnlocked(): boolean {
+    if (this.featureUnlocked()) return true;
+    const feat = this.requiredFeature();
+    this.toast.show(
+      'Module Locked (Preview Only)',
+      feat
+        ? `Unlock ${feat.name} in Advance Feature Hub to save changes.`
+        : 'Unlock this module in Advance Feature Hub to save changes.',
+      'warning',
+    );
+    return false;
+  }
+
   async saveDelivery(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     this.saving.set(true);
     try {
       await this.tenantAdmin.updateTenantSettings({ deliveryConfig: this.deliveryForm.getRawValue() });
@@ -1249,6 +1269,7 @@ export class AdminSettingDetailPage {
   }
 
   async saveCourierSecrets(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     this.saving.set(true);
     try {
       await this.tenantAdmin.updateTenantSecrets(this.courierForm.getRawValue());
@@ -1259,6 +1280,7 @@ export class AdminSettingDetailPage {
   }
 
   async savePaymentSettings(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     const v = this.paymentForm.getRawValue();
     this.saving.set(true);
     try {
@@ -1282,6 +1304,7 @@ export class AdminSettingDetailPage {
   }
 
   async saveFraudSettings(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     const v = this.fraudForm.getRawValue();
     await this.tenantAdmin.updateTenantSettings({
       fraudPublicConfig: {
@@ -1295,6 +1318,7 @@ export class AdminSettingDetailPage {
   }
 
   async runFraudTest(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     this.fraudLoading.set(true);
     try {
       const res = await this.tenantAdmin.runFraudLookup(this.fraudTestForm.getRawValue().phone);
@@ -1305,6 +1329,7 @@ export class AdminSettingDetailPage {
   }
 
   async savePixelSettings(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     const v = this.pixelForm.getRawValue();
     await this.tenantAdmin.updateTenantSettings({
       pixelPublicConfig: {
@@ -1320,21 +1345,25 @@ export class AdminSettingDetailPage {
   }
 
   async retryPixel(evt: PixelIsolateEvent): Promise<void> {
+    if (!this.guardUnlocked()) return;
     await this.tenantAdmin.dispatchPixelEvent(evt);
     this.toast.show('Dispatch triggered', `Event ${evt.id} processed.`, 'default');
   }
 
   async saveSmsSecrets(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     await this.tenantAdmin.updateTenantSecrets(this.smsForm.getRawValue());
     this.toast.show('SMS gateway saved', undefined, 'success');
   }
 
   async saveChatSettings(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     await this.tenantAdmin.updateTenantSettings({ chatWidgetConfig: this.chatForm.getRawValue() });
     this.toast.show('Chat desk updated', undefined, 'success');
   }
 
   async saveCustomDomain(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     await this.tenantAdmin.updateTenantSettings({ customDomain: this.domainForm.getRawValue().customDomain.trim() });
     this.toast.show('Custom domain saved', undefined, 'success');
   }
@@ -1355,6 +1384,7 @@ export class AdminSettingDetailPage {
   }
 
   async saveGeneralSettings(): Promise<void> {
+    if (!this.guardUnlocked()) return;
     const v = this.generalForm.getRawValue();
     const t = this.saas.activeTenant();
     await this.tenantAdmin.updateTenantSettings({
@@ -1378,6 +1408,7 @@ export class AdminSettingDetailPage {
   }
 
   async saveMarketingSettings(successMsg: string): Promise<void> {
+    if (!this.guardUnlocked()) return;
     const v = this.marketingForm.getRawValue();
     this.saving.set(true);
     try {

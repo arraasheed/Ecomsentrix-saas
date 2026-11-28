@@ -97,7 +97,10 @@ service cloud.firestore {
           'id', 'brandName', 'tagline', 'heroTitle', 'heroSubtitle', 'heroCtaText',
           'adminVersion', 'lastUpdatedLabel', 'platformEnFontId', 'platformBnFontId',
           'platformEnFontFamily', 'platformBnFontFamily', 'platformEnFontUrl', 'platformBnFontUrl',
-          'manualBkashNumber', 'manualNagadNumber', 'supportWhatsapp', 'updatedAt'
+          'primaryColor', 'accentColor', 'menuActiveColor', 'menuBorderRadiusPx', 'buttonEffectEnabled', 'buttonEffectStyle',
+          'manualBkashNumber', 'manualNagadNumber', 'supportWhatsapp',
+          'freeTrialEnabled', 'trialPackageId', 'trialDays',
+          'gracePeriodEnabled', 'gracePeriodDays', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
@@ -113,9 +116,20 @@ service cloud.firestore {
         (!('platformBnFontFamily' in data) || (data.platformBnFontFamily is string && data.platformBnFontFamily.size() <= 120)) &&
         (!('platformEnFontUrl' in data) || (data.platformEnFontUrl is string && data.platformEnFontUrl.size() <= 320)) &&
         (!('platformBnFontUrl' in data) || (data.platformBnFontUrl is string && data.platformBnFontUrl.size() <= 320)) &&
+        (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.size() <= 24)) &&
+        (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 24)) &&
+        (!('menuActiveColor' in data) || (data.menuActiveColor is string && data.menuActiveColor.size() <= 24)) &&
+        (!('menuBorderRadiusPx' in data) || (data.menuBorderRadiusPx is number && data.menuBorderRadiusPx >= 0 && data.menuBorderRadiusPx <= 999)) &&
+        (!('buttonEffectEnabled' in data) || data.buttonEffectEnabled is bool) &&
+        (!('buttonEffectStyle' in data) || data.buttonEffectStyle in ['RISING_BUBBLES', 'SOFT_SPARKLE', 'SHIMMER_SWEEP', 'GENTLE_DRIFT']) &&
         (!('manualBkashNumber' in data) || (data.manualBkashNumber is string && data.manualBkashNumber.size() <= 32)) &&
         (!('manualNagadNumber' in data) || (data.manualNagadNumber is string && data.manualNagadNumber.size() <= 32)) &&
         (!('supportWhatsapp' in data) || (data.supportWhatsapp is string && data.supportWhatsapp.size() <= 32)) &&
+        (!('freeTrialEnabled' in data) || data.freeTrialEnabled is bool) &&
+        (!('trialPackageId' in data) || (data.trialPackageId is string && data.trialPackageId.size() <= 64)) &&
+        (!('trialDays' in data) || (data.trialDays is number && data.trialDays >= 1 && data.trialDays <= 90)) &&
+        (!('gracePeriodEnabled' in data) || data.gracePeriodEnabled is bool) &&
+        (!('gracePeriodDays' in data) || (data.gracePeriodDays is number && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 30)) &&
         data.updatedAt is timestamp;
     }
 
@@ -126,12 +140,17 @@ service cloud.firestore {
           'featureKeys', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'name', 'audience', 'monthlyPriceBdt', 'yearlyPriceBdt',
+          'id', 'name', 'nameBn', 'icon', 'audience', 'monthlyPriceBdt', 'yearlyPriceBdt',
           'productLimit', 'monthlyOrderLimit', 'staffLimit',
-          'featureKeys', 'isPopular', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+          'featureKeys', 'isPopular', 'sortOrder',
+          'buttonColorMode', 'buttonColorStart', 'buttonColorEnd', 'buttonBorderColor', 'buttonBorderRadiusPx',
+          'buttonEffectEnabled', 'buttonEffectStyle',
+          'active', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('nameBn' in data) || (data.nameBn is string && data.nameBn.size() <= 80)) &&
+        (!('icon' in data) || (data.icon is string && data.icon.size() <= 48)) &&
         (!('audience' in data) || (data.audience is string && data.audience.size() <= 120)) &&
         data.monthlyPriceBdt is number && data.monthlyPriceBdt >= 0 &&
         data.yearlyPriceBdt is number && data.yearlyPriceBdt >= 0 &&
@@ -141,6 +160,13 @@ service cloud.firestore {
         isBoundedStringList(data.featureKeys, 50) &&
         (!('isPopular' in data) || data.isPopular is bool) &&
         (!('sortOrder' in data) || data.sortOrder is number) &&
+        (!('buttonColorMode' in data) || data.buttonColorMode in ['SOLID', 'GRADIENT']) &&
+        (!('buttonColorStart' in data) || (data.buttonColorStart is string && data.buttonColorStart.size() <= 24)) &&
+        (!('buttonColorEnd' in data) || (data.buttonColorEnd is string && data.buttonColorEnd.size() <= 24)) &&
+        (!('buttonBorderColor' in data) || (data.buttonBorderColor is string && data.buttonBorderColor.size() <= 24)) &&
+        (!('buttonBorderRadiusPx' in data) || (data.buttonBorderRadiusPx is number && data.buttonBorderRadiusPx >= 0 && data.buttonBorderRadiusPx <= 999)) &&
+        (!('buttonEffectEnabled' in data) || data.buttonEffectEnabled is bool) &&
+        (!('buttonEffectStyle' in data) || data.buttonEffectStyle in ['RISING_BUBBLES', 'SOFT_SPARKLE', 'SHIMMER_SWEEP', 'GENTLE_DRIFT']) &&
         data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -230,6 +256,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'name', 'slug', 'customDomain', 'domainVerified', 'ownerUid', 'staffUids',
           'packageId', 'packageName', 'subscriptionStatus', 'subscriptionDaysLeft',
+          'subscriptionExpiresAt', 'billingCycleMonths',
           'grantedFeatures', 'revokedFeatures', 'unlockedThemeIds', 'unlockedBlockIds',
           'themeConfig', 'storeFontEn', 'storeFontBn', 'currencySymbol',
           'deliveryConfig', 'paymentMethodsPublic', 'orderSettings', 'productSettings',
@@ -247,6 +274,8 @@ service cloud.firestore {
         (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 80)) &&
         data.subscriptionStatus in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED'] &&
         (!('subscriptionDaysLeft' in data) || data.subscriptionDaysLeft is number) &&
+        (!('subscriptionExpiresAt' in data) || (data.subscriptionExpiresAt is string && data.subscriptionExpiresAt.size() <= 40)) &&
+        (!('billingCycleMonths' in data) || (data.billingCycleMonths is number && data.billingCycleMonths >= 1 && data.billingCycleMonths <= 36)) &&
         isBoundedStringList(data.grantedFeatures, 30) &&
         isBoundedStringList(data.revokedFeatures, 30) &&
         (!('unlockedThemeIds' in data) || isBoundedStringList(data.unlockedThemeIds, 30)) &&
@@ -879,7 +908,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'tenantId', 'tenantName', 'requesterUid', 'requestType', 'targetKey',
           'targetLabel', 'amountBdt', 'paymentMethod', 'trxId', 'senderPhone',
-          'status', 'reviewNote', 'createdAt', 'updatedAt'
+          'billingCycleMonths', 'status', 'reviewNote', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.tenantId) &&
@@ -892,6 +921,7 @@ service cloud.firestore {
         data.paymentMethod in ['BKASH_MANUAL', 'NAGAD_MANUAL', 'BANK_TRANSFER', 'AUTO_GATEWAY'] &&
         data.trxId is string && data.trxId.size() >= 3 && data.trxId.size() <= 64 &&
         (!('senderPhone' in data) || (data.senderPhone is string && data.senderPhone.size() <= 24)) &&
+        (!('billingCycleMonths' in data) || (data.billingCycleMonths is number && data.billingCycleMonths >= 1 && data.billingCycleMonths <= 36)) &&
         data.status in ['PENDING_REVIEW', 'APPROVED', 'REJECTED'] &&
         (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 240)) &&
         data.createdAt is timestamp &&
@@ -1021,8 +1051,25 @@ service cloud.firestore {
         (!('unlockedThemeIds' in incoming()) || incoming().unlockedThemeIds.size() == 0) &&
         (!('unlockedBlockIds' in incoming()) || incoming().unlockedBlockIds.size() == 0) &&
         (!('domainVerified' in incoming()) || incoming().domainVerified == false) &&
-        incoming().subscriptionStatus == 'TRIAL' &&
-        incoming().active == true &&
+        (
+          (
+            incoming().subscriptionStatus == 'TRIAL' &&
+            incoming().active == true &&
+            (
+              !exists(/databases/$(database)/documents/platformSettings/global) ||
+              (
+                (!('freeTrialEnabled' in get(/databases/$(database)/documents/platformSettings/global).data) ||
+                  get(/databases/$(database)/documents/platformSettings/global).data.freeTrialEnabled == true) &&
+                incoming().packageId == (
+                  'trialPackageId' in get(/databases/$(database)/documents/platformSettings/global).data
+                    ? get(/databases/$(database)/documents/platformSettings/global).data.trialPackageId
+                    : 'starter'
+                )
+              )
+            )
+          ) ||
+          (incoming().subscriptionStatus == 'EXPIRED' && incoming().active == false)
+        ) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/packages/$(incoming().packageId));

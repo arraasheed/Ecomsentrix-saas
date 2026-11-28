@@ -19,14 +19,9 @@ type ShieldTab = 'blocklist' | 'rules' | 'flagged';
     <div class="space-y-6 text-xs">
       <!-- Page Header & Tab Bar -->
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">
-            {{ i18n.bi('Fraud IP, Phone, Device Blocker & Order Shield', 'ফ্রড IP, মোবাইল ও ডিভাইস ব্লকার এবং অটো শিল্ড') }}
-          </h1>
-          <p class="mt-0.5 text-xs text-zinc-500">
-            {{ i18n.bi('Block repeat fake buyers cleanly via deterministic hashes (zero PII leaked to storefront) and configure automated COD risk rules.', 'ফেক বায়ারদের ফোন, IP বা ডিভাইস হ্যাশ ব্লক করুন এবং ঝুঁকিপূর্ণ COD অর্ডার অটো হোল্ড/ফ্ল্যাগ রুল সেট করুন।') }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+          {{ i18n.bi('Fraud Shield', 'ফ্রড শিল্ড') }}
+        </h1>
 
         <div class="inline-flex flex-wrap items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-1">
           <button

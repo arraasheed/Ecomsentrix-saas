@@ -19,12 +19,7 @@ type InventoryTab = 'adjustments' | 'damage' | 'valuation';
     <div class="space-y-6">
       <!-- Page Header & Sub-Tabs -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">{{ i18n.bi('Stock Adjustment, Damage & Asset Valuation', 'স্টক অ্যাডজাস্টমেন্ট, ড্যামেজ ও সম্পদ মূল্যায়ন') }}</h1>
-          <p class="text-xs text-zinc-500">
-            {{ i18n.bi('Audit every stock movement, write off damaged inventory, and inspect live asset valuation at cost vs retail.', 'প্রতিটি স্টক মুভমেন্ট অডিট করুন, নষ্ট পণ্য বাদ দিন এবং ক্রয় বনাম বিক্রয়মূল্যে মজুদ পণ্যের মূল্যায়ন দেখুন।') }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">{{ i18n.bi('Inventory ERP', 'ইনভেন্টরি ERP') }}</h1>
 
         <div class="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white p-1 text-xs">
           @for (tab of tabs; track tab.id) {

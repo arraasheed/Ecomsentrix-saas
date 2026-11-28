@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ButtonEffectStyle } from '../../core/models/saas.models';
 
 @Component({
   selector: 'app-btn-bubbles',
@@ -6,6 +7,7 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
   host: {
     class: 'points_wrapper',
     'aria-hidden': 'true',
+    '[attr.data-local-effect]': 'effect()',
   },
   template: `
     <span class="point"></span>
@@ -17,4 +19,6 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
     <span class="point"></span>
   `,
 })
-export class BtnBubbles {}
+export class BtnBubbles {
+  readonly effect = input<ButtonEffectStyle | 'OFF' | null>(null);
+}

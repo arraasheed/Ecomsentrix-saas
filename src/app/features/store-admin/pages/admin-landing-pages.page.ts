@@ -20,12 +20,7 @@ type MarketingTab = 'landing-pages' | 'offers';
     <div class="space-y-6">
       <!-- Page Header + Tabs -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">{{ i18n.bi('Landing Page Builder & Flash Offers', 'ল্যান্ডিং পেজ বিল্ডার ও অফার') }}</h1>
-          <p class="text-xs text-zinc-500">
-            {{ i18n.bi('Launch single-product campaign landing pages and promo coupon codes synced directly to your storefront checkout.', 'সিঙ্গেল-প্রোডাক্ট ল্যান্ডিং পেজ এবং প্রোমো কুপন তৈরি করুন যা সরাসরি স্টোর চেকআউটে কাজ করে।') }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">{{ i18n.bi('Landing & Offers', 'ল্যান্ডিং ও অফার') }}</h1>
 
         <div class="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white p-1 text-xs">
           <button

@@ -16,7 +16,14 @@ type InfoPageMode = 'about' | 'return-policy' | 'terms' | 'privacy-policy' | 'bl
   imports: [RouterLink, MatIconModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="min-h-screen bg-[#fafaf9] text-zinc-950 flex flex-col" [style.font-family]="storeFontStack()">
+    <div
+      class="min-h-screen bg-[#fafaf9] text-zinc-950 flex flex-col"
+      [style.font-family]="storeFontStack()"
+      [style.--brand-primary]="tenant()?.themeConfig?.accentColor || '#18181b'"
+      [style.--brand-accent]="tenant()?.themeConfig?.accentColor || '#18181b'"
+      [style.--color-primary]="tenant()?.themeConfig?.accentColor || '#18181b'"
+      [style.--color-ring]="tenant()?.themeConfig?.accentColor || '#18181b'"
+    >
       @if (loading()) {
         <div class="mx-auto w-full max-w-4xl px-4 py-12 space-y-4">
           <div class="h-10 w-48 animate-pulse rounded-lg bg-zinc-200"></div>
@@ -266,21 +273,38 @@ export class StorefrontInfoPage {
     try {
       const matched = await this.fb.listDocs<Tenant>('tenants', where('slug', '==', slug));
       const store = matched.find((t) => t.active) ?? matched[0] ?? null;
-      this.tenant.set(store);
+      if (store) {
+        this.tenant.set(store);
+        this.fonts.applyStoreFonts(
+          store.storeFontEn || 'Plus Jakarta Sans',
+          store.storeFontBn || 'Hind Siliguri',
+          this.saas.customFonts(),
+        );
+        const postList = await this.fb.listDocs<StoreBlogPost>(
+          `tenants/${store.id}/blogs`,
+          where('status', '==', 'PUBLISHED'),
+        );
+        this.blogs.set(postList);
+        return;
+      }
 
-      if (!store) return;
-
+      const resp = await fetch(`/api/v1/storefront/stores/${encodeURIComponent(slug)}`);
+      if (!resp.ok) {
+        this.tenant.set(null);
+        return;
+      }
+      const data = (await resp.json()) as { store?: Tenant; blogs?: StoreBlogPost[] };
+      if (!data.store) {
+        this.tenant.set(null);
+        return;
+      }
+      this.tenant.set(data.store);
       this.fonts.applyStoreFonts(
-        store.storeFontEn || 'Plus Jakarta Sans',
-        store.storeFontBn || 'Hind Siliguri',
+        data.store.storeFontEn || 'Plus Jakarta Sans',
+        data.store.storeFontBn || 'Hind Siliguri',
         this.saas.customFonts(),
       );
-
-      const postList = await this.fb.listDocs<StoreBlogPost>(
-        `tenants/${store.id}/blogs`,
-        where('status', '==', 'PUBLISHED'),
-      );
-      this.blogs.set(postList);
+      this.blogs.set(data.blogs ?? []);
     } finally {
       this.loading.set(false);
     }

@@ -16,22 +16,13 @@ import { SaasStoreService } from '../../../core/services/saas-store.service';
     <div class="space-y-6 text-xs">
       <!-- Page Header + Mode Switch -->
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">
-            {{
-              mode() === 'tutorials'
-                ? i18n.bi('Merchant Video Tutorials & Onboarding', 'মার্চেন্ট ভিডিও টিউটোরিয়াল ও গাইড')
-                : i18n.bi('Platform Release Notes & Changelog', 'প্ল্যাটফর্ম আপডেট ও রিলিজ চেঞ্জলগ')
-            }}
-          </h1>
-          <p class="mt-0.5 text-xs text-zinc-500">
-            {{
-              mode() === 'tutorials'
-                ? i18n.bi('Short Bengali & English walkthroughs for Fraud Shield, Meta Pixel Isolate, Courier Booking & Accounts ERP.', 'ফ্রড শিল্ড, Meta পিক্সেল আইসোলেট, কুরিয়ার ও Accounts ERP শেখার সহজ ভিডিও গাইড।')
-                : i18n.bi('Transparent version history of Ecomsentrix Store Admin modules and security upgrades.', 'ইকোসেন্ট্রিক্স স্টোর অ্যাডমিন প্যানেলের প্রতিটি ভার্সনের নতুন ফিচার ও নিরাপত্তা আপডেটের তালিকা।')
-            }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+          {{
+            mode() === 'tutorials'
+              ? i18n.bi('Tutorials', 'টিউটোরিয়াল')
+              : i18n.bi('Changelog', 'চেঞ্জলগ')
+          }}
+        </h1>
 
         <div class="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-1">
           <a

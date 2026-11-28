@@ -8,6 +8,19 @@ export const routes: Routes = [
   },
   {
     path: 'signup',
+    data: { mode: 'signup' },
+    loadComponent: () =>
+      import('./features/auth/signup.page').then((m) => m.SignupPage),
+  },
+  {
+    path: 'signin',
+    data: { mode: 'signin' },
+    loadComponent: () =>
+      import('./features/auth/signup.page').then((m) => m.SignupPage),
+  },
+  {
+    path: 'login',
+    data: { mode: 'signin' },
     loadComponent: () =>
       import('./features/auth/signup.page').then((m) => m.SignupPage),
   },
@@ -73,6 +86,13 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/store-admin/pages/admin-dashboard.page').then(
             (m) => m.AdminDashboardPage,
+          ),
+      },
+      {
+        path: 'analytics',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-analytics.page').then(
+            (m) => m.AdminAnalyticsPage,
           ),
       },
       {
@@ -182,10 +202,17 @@ export const routes: Routes = [
           ),
       },
       {
-        path: 'settings/all-settings',
+        path: 'feature-hub',
         loadComponent: () =>
           import('./features/store-admin/pages/admin-settings-hub.page').then(
             (m) => m.AdminSettingsHubPage,
+          ),
+      },
+      {
+        path: 'settings/all-settings',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-general-settings.page').then(
+            (m) => m.AdminGeneralSettingsPage,
           ),
       },
       {
@@ -271,6 +298,13 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/store-admin/pages/admin-setting-detail.page').then(
             (m) => m.AdminSettingDetailPage,
+          ),
+      },
+      {
+        path: 'billing',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-billing.page').then(
+            (m) => m.AdminBillingPage,
           ),
       },
       {

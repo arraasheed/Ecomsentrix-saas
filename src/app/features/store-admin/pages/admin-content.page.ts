@@ -26,14 +26,9 @@ const STARTER_ASSETS: { title: string; url: string; folder: StoreMediaAsset['fol
     <div class="space-y-6">
       <!-- Page Header & Tab Bar -->
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">
-            {{ i18n.bi('Content, Blogs, Media & Policy Pages', 'ব্লগ, মিডিয়া গ্যালারি ও পলিসি পেজ') }}
-          </h1>
-          <p class="text-xs text-zinc-500">
-            {{ i18n.bi('Publish store articles, manage reusable media assets, and customize About / Return / Terms pages.', 'স্টোরের ব্লগ, ছবির গ্যালারি এবং অ্যাবাউট, রিটার্ন ও শর্তাবলী পেজ ম্যানেজ করুন।') }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+          {{ i18n.bi('Content & Pages', 'কনটেন্ট ও পেজ') }}
+        </h1>
 
         <div class="inline-flex flex-wrap items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-1">
           <a

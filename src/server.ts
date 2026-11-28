@@ -5,13 +5,15 @@ import {
   writeResponseToNodeResponse,
 } from '@angular/ssr/node';
 import express from 'express';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { computeFraudTokenHash } from './app/core/models/saas.models';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 
 const angularApp = new AngularNodeAppEngine();
@@ -362,6 +364,1735 @@ app.get('/api/v1/catalog/:slug/feed.csv', async (req, res) => {
   } catch (err) {
     res.status(500).send(err instanceof Error ? err.message : 'Failed to generate catalog CSV');
   }
+});
+
+// =============================================================================
+// MERCHANT EMAIL/PASSWORD AUTH & EMAIL OTP VERIFICATION API
+// =============================================================================
+
+interface ServerMerchantAccount {
+  uid: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  displayName: string;
+  mobile: string;
+  passwordSalt: string;
+  passwordHash: string;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  createdAt: string;
+}
+
+interface PendingEmailOtp {
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+interface ServerMerchantCatalog {
+  categories: Record<string, unknown>[];
+  products: Record<string, unknown>[];
+  orders: Record<string, unknown>[];
+  reviews: Record<string, unknown>[];
+  offers: Record<string, unknown>[];
+  blogs: Record<string, unknown>[];
+}
+
+interface ServerSessionRecord {
+  tokenHash: string;
+  uid: string;
+  email: string;
+  expiresAt: number;
+}
+
+interface PersistedMerchantDatabase {
+  version: 1;
+  accounts: ServerMerchantAccount[];
+  sessions: ServerSessionRecord[];
+  stores: Record<string, unknown>[];
+  catalogs: Record<string, ServerMerchantCatalog>;
+  subscriptionRequests: Record<string, unknown>[];
+}
+
+const SESSION_SIGNING_KEY = process.env['SESSION_SECRET']?.trim() || randomBytes(32).toString('hex');
+const MERCHANT_SESSION_COOKIE = 'es_merchant_sid';
+const MERCHANT_DATA_FILE = join(process.cwd(), '.data', 'merchant-store.json');
+const SUPER_ADMIN_EMAILS_SERVER = new Set([
+  'shopnohinbalokbd@gmail.com',
+  'ahmedbijoybd@gmail.com',
+]);
+let cachedFirebaseApiKey: string | null = null;
+let lastLoadedMtimeMs = -1;
+
+function getFirebaseWebApiKey(): string | null {
+  if (cachedFirebaseApiKey !== null) return cachedFirebaseApiKey || null;
+  const candidates = [
+    join(process.cwd(), 'firebase-applet-config.json'),
+    join(import.meta.dirname, '../../../firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidates) {
+    try {
+      if (!existsSync(cfgPath)) continue;
+      const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
+      if (typeof cfg.apiKey === 'string' && cfg.apiKey.trim()) {
+        cachedFirebaseApiKey = cfg.apiKey.trim();
+        return cachedFirebaseApiKey;
+      }
+    } catch {
+      // Try next path candidate
+    }
+  }
+  cachedFirebaseApiKey = '';
+  return null;
+}
+
+async function verifySuperAdminFirebaseToken(
+  req: express.Request,
+): Promise<{ uid: string; email: string } | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) return null;
+  const apiKey = getFirebaseWebApiKey();
+  if (!apiKey) return null;
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      },
+    );
+    if (!lookupRes.ok) return null;
+    const data = (await lookupRes.json()) as {
+      users?: { localId?: string; email?: string; emailVerified?: boolean }[];
+    };
+    const user = data.users?.[0];
+    if (!user?.localId || !user.email || user.emailVerified !== true) return null;
+    const normalizedEmail = user.email.trim().toLowerCase();
+    if (!SUPER_ADMIN_EMAILS_SERVER.has(normalizedEmail)) return null;
+    return { uid: user.localId, email: normalizedEmail };
+  } catch {
+    return null;
+  }
+}
+
+const merchantAccountsByEmail = new Map<string, ServerMerchantAccount>();
+const merchantAccountsByUid = new Map<string, ServerMerchantAccount>();
+const activeSessionsByHash = new Map<string, ServerSessionRecord>();
+const pendingEmailOtps = new Map<string, PendingEmailOtp>();
+const merchantStoresByUid = new Map<string, Record<string, unknown>[]>();
+const merchantStoresById = new Map<string, Record<string, unknown>>();
+const merchantStoresBySlug = new Map<string, Record<string, unknown>>();
+const merchantCatalogByTenantId = new Map<string, ServerMerchantCatalog>();
+let serverSubscriptionRequests: Record<string, unknown>[] = [];
+
+function syncServerStoreRecord(updatedStore: Record<string, unknown>): void {
+  const storeId = String(updatedStore['id'] || '');
+  const slugKey = String(updatedStore['slug'] || '').toLowerCase();
+  const ownerUid = String(updatedStore['ownerUid'] || '');
+  if (!storeId) return;
+  merchantStoresById.set(storeId, updatedStore);
+  if (slugKey) {
+    merchantStoresBySlug.set(slugKey, updatedStore);
+  }
+  if (ownerUid) {
+    const list = merchantStoresByUid.get(ownerUid) ?? [];
+    const exists = list.some((s) => s['id'] === storeId);
+    merchantStoresByUid.set(
+      ownerUid,
+      exists ? list.map((s) => (s['id'] === storeId ? updatedStore : s)) : [updatedStore, ...list],
+    );
+  }
+}
+
+function loadStoreFromDiskIfChanged(): void {
+  try {
+    if (!existsSync(MERCHANT_DATA_FILE)) return;
+    const st = statSync(MERCHANT_DATA_FILE);
+    if (st.mtimeMs === lastLoadedMtimeMs) return;
+
+    const raw = readFileSync(MERCHANT_DATA_FILE, 'utf8');
+    if (!raw.trim()) return;
+    const parsed = JSON.parse(raw) as Partial<PersistedMerchantDatabase>;
+    const now = Date.now();
+
+    merchantAccountsByEmail.clear();
+    merchantAccountsByUid.clear();
+    if (Array.isArray(parsed.accounts)) {
+      for (const acc of parsed.accounts) {
+        if (acc && typeof acc.uid === 'string' && typeof acc.email === 'string') {
+          const emailKey = acc.email.trim().toLowerCase();
+          merchantAccountsByEmail.set(emailKey, acc);
+          merchantAccountsByUid.set(acc.uid, acc);
+        }
+      }
+    }
+
+    activeSessionsByHash.clear();
+    if (Array.isArray(parsed.sessions)) {
+      for (const sess of parsed.sessions) {
+        if (
+          sess &&
+          typeof sess.tokenHash === 'string' &&
+          typeof sess.uid === 'string' &&
+          typeof sess.expiresAt === 'number' &&
+          sess.expiresAt > now
+        ) {
+          activeSessionsByHash.set(sess.tokenHash, sess);
+        }
+      }
+    }
+
+    merchantStoresById.clear();
+    merchantStoresBySlug.clear();
+    merchantStoresByUid.clear();
+    if (Array.isArray(parsed.stores)) {
+      for (const store of parsed.stores) {
+        if (store && typeof store === 'object') {
+          syncServerStoreRecord(store);
+        }
+      }
+    }
+
+    merchantCatalogByTenantId.clear();
+    if (parsed.catalogs && typeof parsed.catalogs === 'object') {
+      for (const [tenantId, cat] of Object.entries(parsed.catalogs)) {
+        if (cat && typeof cat === 'object') {
+          merchantCatalogByTenantId.set(tenantId, cat);
+        }
+      }
+    }
+
+    serverSubscriptionRequests = Array.isArray(parsed.subscriptionRequests)
+      ? parsed.subscriptionRequests.filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+      : [];
+
+    lastLoadedMtimeMs = st.mtimeMs;
+  } catch (err) {
+    console.error('Failed to load persisted merchant store:', err);
+  }
+}
+
+function persistStoreToDisk(): void {
+  try {
+    const dir = dirname(MERCHANT_DATA_FILE);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const now = Date.now();
+    for (const [hash, sess] of activeSessionsByHash.entries()) {
+      if (sess.expiresAt <= now) {
+        activeSessionsByHash.delete(hash);
+      }
+    }
+    const snapshot: PersistedMerchantDatabase = {
+      version: 1,
+      accounts: Array.from(merchantAccountsByUid.values()),
+      sessions: Array.from(activeSessionsByHash.values()),
+      stores: Array.from(merchantStoresById.values()),
+      catalogs: Object.fromEntries(merchantCatalogByTenantId.entries()),
+      subscriptionRequests: serverSubscriptionRequests,
+    };
+    const tmpPath = `${MERCHANT_DATA_FILE}.${process.pid}.${Date.now()}.${randomBytes(3).toString('hex')}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmpPath, MERCHANT_DATA_FILE);
+    lastLoadedMtimeMs = statSync(MERCHANT_DATA_FILE).mtimeMs;
+  } catch (err) {
+    console.error('Failed to persist merchant store to disk:', err);
+  }
+}
+
+// Initial hydration + keep synchronized across Vite SSR module reloads
+loadStoreFromDiskIfChanged();
+app.use('/api/v1', (_req, _res, next) => {
+  loadStoreFromDiskIfChanged();
+  next();
+});
+
+const ALLOWED_MERCHANT_PATCH_KEYS = new Set([
+  'name',
+  'customDomain',
+  'themeConfig',
+  'storeFontEn',
+  'storeFontBn',
+  'currencySymbol',
+  'deliveryConfig',
+  'paymentMethodsPublic',
+  'orderSettings',
+  'productSettings',
+  'invoiceSettings',
+  'chatWidgetConfig',
+  'pixelPublicConfig',
+  'fraudPublicConfig',
+  'marketingConfig',
+  'policyPages',
+]);
+
+function sanitizeSafeAssetUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function buildStarterServerCatalog(tenantId: string, ownerUid: string): ServerMerchantCatalog {
+  const nowIso = new Date().toISOString();
+  return {
+    categories: [
+      {
+        id: 'cat_menswear',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Artisan Menswear',
+        slug: 'artisan-menswear',
+        imageUrl: '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+        priority: 1,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'cat_watches',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Timepieces',
+        slug: 'timepieces',
+        imageUrl: '/src/assets/images/product_watch_chronograph_1795042506793.jpg',
+        priority: 2,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'cat_leather',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Leather Goods',
+        slug: 'leather-goods',
+        imageUrl: '/src/assets/images/product_leather_bag_1795042507765.jpg',
+        priority: 3,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    products: [
+      {
+        id: 'prod_panjabi_navy',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Dhakai Combed Cotton Panjabi — Midnight Navy',
+        slug: 'dhakai-cotton-panjabi-navy',
+        categoryId: 'cat_menswear',
+        categoryName: 'Artisan Menswear',
+        sku: 'PNJ-NVY-01',
+        regularPrice: 2650,
+        salePrice: 2150,
+        purchaseCost: 1180,
+        stockQty: 42,
+        openingStock: 42,
+        lowStockThreshold: 6,
+        desktopImage: '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+        description: '100% long-staple Egyptian cotton Panjabi with subtle tonal collar embroidery.',
+        tags: ['Eid Collection', 'Cotton'],
+        variants: [
+          { sku: 'PNJ-NVY-M', size: 'M (40)', color: 'Navy', price: 2150, stock: 16 },
+          { sku: 'PNJ-NVY-L', size: 'L (42)', color: 'Navy', price: 2150, stock: 18 },
+          { sku: 'PNJ-NVY-XL', size: 'XL (44)', color: 'Navy', price: 2150, stock: 8 },
+        ],
+        status: 'ACTIVE',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'prod_watch_steel',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Kotha Minimalist Brushed-Steel Watch',
+        slug: 'kotha-steel-watch',
+        categoryId: 'cat_watches',
+        categoryName: 'Timepieces',
+        sku: 'WTC-STL-04',
+        regularPrice: 4200,
+        salePrice: 3490,
+        purchaseCost: 2050,
+        stockQty: 18,
+        openingStock: 18,
+        lowStockThreshold: 4,
+        desktopImage: '/src/assets/images/product_watch_chronograph_1795042506793.jpg',
+        description: '316L brushed stainless steel 40mm case with calfskin strap.',
+        tags: ['Bestseller', 'Gift'],
+        variants: [{ sku: 'WTC-STL-BRN', size: '40mm', color: 'Espresso', price: 3490, stock: 18 }],
+        status: 'ACTIVE',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: 'prod_leather_bag',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        name: 'Savar Full-Grain Crossbody Messenger',
+        slug: 'savar-leather-crossbody',
+        categoryId: 'cat_leather',
+        categoryName: 'Leather Goods',
+        sku: 'LTH-MSG-09',
+        regularPrice: 3800,
+        salePrice: 3250,
+        purchaseCost: 1750,
+        stockQty: 14,
+        openingStock: 14,
+        lowStockThreshold: 5,
+        desktopImage: '/src/assets/images/product_leather_bag_1795042507765.jpg',
+        description: 'Vegetable-tanned Bangladeshi full-grain leather crossbody messenger fitted with solid brass buckles.',
+        tags: ['Handcrafted', 'Leather'],
+        variants: [{ sku: 'LTH-MSG-ESP', size: '11-inch', color: 'Espresso', price: 3250, stock: 14 }],
+        status: 'ACTIVE',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    orders: [
+      {
+        id: 'ord_1001',
+        tenantId,
+        ownerUid,
+        staffUids: [ownerUid],
+        orderNumber: 'ORD-1001',
+        customerName: 'Tanvir Ahmed',
+        customerPhone: '01711223344',
+        customerAddress: 'House 14, Road 6, Dhanmondi, Dhaka',
+        deliveryZone: 'INSIDE_DHAKA',
+        isRepeatCustomer: false,
+        previousOrderCount: 0,
+        fraudSuccessRate: 94,
+        fraudRiskLevel: 'LOW',
+        items: [
+          {
+            productId: 'prod_panjabi_navy',
+            name: 'Dhakai Combed Cotton Panjabi — Midnight Navy',
+            sku: 'PNJ-NVY-L',
+            variantLabel: 'L (42) / Navy',
+            qty: 1,
+            unitCostSnapshot: 1180,
+            unitSaleSnapshot: 2150,
+            imageUrl: '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+          },
+        ],
+        subtotalCostSnapshot: 1180,
+        subtotalSaleSnapshot: 2150,
+        deliveryCharge: 60,
+        discount: 0,
+        grandTotal: 2210,
+        paymentMethod: 'COD',
+        paymentStatus: 'UNPAID',
+        orderStatus: 'PENDING',
+        isRead: false,
+        isPreOrder: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    reviews: [],
+    offers: [],
+    blogs: [],
+  };
+}
+
+function toPublicStorefrontTenant(store: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: store['id'],
+    name: store['name'],
+    slug: store['slug'],
+    customDomain: store['customDomain'] ?? '',
+    domainVerified: Boolean(store['domainVerified']),
+    ownerUid: store['ownerUid'],
+    staffUids: [],
+    packageId: store['packageId'],
+    packageName: store['packageName'],
+    subscriptionStatus: store['subscriptionStatus'],
+    grantedFeatures: store['grantedFeatures'] ?? [],
+    revokedFeatures: store['revokedFeatures'] ?? [],
+    unlockedThemeIds: store['unlockedThemeIds'] ?? [],
+    unlockedBlockIds: store['unlockedBlockIds'] ?? [],
+    themeConfig: store['themeConfig'],
+    storeFontEn: store['storeFontEn'],
+    storeFontBn: store['storeFontBn'],
+    currencySymbol: store['currencySymbol'] ?? '৳',
+    deliveryConfig: store['deliveryConfig'],
+    paymentMethodsPublic: store['paymentMethodsPublic'],
+    orderSettings: store['orderSettings'],
+    productSettings: store['productSettings'],
+    invoiceSettings: store['invoiceSettings'],
+    chatWidgetConfig: store['chatWidgetConfig'],
+    pixelPublicConfig: store['pixelPublicConfig'],
+    fraudPublicConfig: store['fraudPublicConfig'],
+    marketingConfig: store['marketingConfig'],
+    policyPages: store['policyPages'],
+    active: Boolean(store['active'] ?? true),
+    createdAt: store['createdAt'],
+    updatedAt: store['updatedAt'],
+  };
+}
+
+function hashPasswordScrypt(password: string, salt: string): string {
+  return scryptSync(password, salt, 64).toString('hex');
+}
+
+function verifyPasswordScrypt(password: string, salt: string, storedHex: string): boolean {
+  const derived = Buffer.from(hashPasswordScrypt(password, salt), 'hex');
+  const stored = Buffer.from(storedHex, 'hex');
+  if (derived.length !== stored.length) return false;
+  return timingSafeEqual(derived, stored);
+}
+
+function hashOtpCode(uid: string, code: string): string {
+  return createHmac('sha256', SESSION_SIGNING_KEY).update(`${uid}:${code}`).digest('hex');
+}
+
+function hashSessionToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function extractCookie(req: express.Request, name: string): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(req: express.Request): boolean {
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return req.secure || fwdProto === 'https';
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, token: string, maxAgeSec: number): void {
+  const parts = [
+    `${MERCHANT_SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSec}`,
+    'HttpOnly',
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  const parts = [
+    `${MERCHANT_SESSION_COOKIE}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function isSameOriginMutationSafe(req: express.Request): boolean {
+  if (req.headers['x-requested-with'] === 'XMLHttpRequest') return true;
+  const origin = req.headers.origin;
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  if (!origin || !expectedHost) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
+function createOpaqueSession(
+  account: ServerMerchantAccount,
+  rememberMe: boolean,
+): { token: string; maxAgeSec: number } {
+  const maxAgeSec = rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60;
+  const token = randomBytes(32).toString('base64url');
+  const tokenHash = hashSessionToken(token);
+  activeSessionsByHash.set(tokenHash, {
+    tokenHash,
+    uid: account.uid,
+    email: account.email,
+    expiresAt: Date.now() + maxAgeSec * 1000,
+  });
+  persistStoreToDisk();
+  return { token, maxAgeSec };
+}
+
+function resolveSessionToken(req: express.Request): { token: string; viaCookie: boolean } | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer && bearer.length <= 256) {
+      return { token: bearer, viaCookie: false };
+    }
+  }
+  const cookieToken = extractCookie(req, MERCHANT_SESSION_COOKIE);
+  if (cookieToken && cookieToken.length <= 256) {
+    return { token: cookieToken, viaCookie: true };
+  }
+  return null;
+}
+
+function verifyBearerRequest(req: express.Request): ServerMerchantAccount | null {
+  const resolved = resolveSessionToken(req);
+  if (!resolved) return null;
+  if (resolved.viaCookie && req.method !== 'GET' && req.method !== 'HEAD' && !isSameOriginMutationSafe(req)) {
+    return null;
+  }
+  const tokenHash = hashSessionToken(resolved.token);
+  const sess = activeSessionsByHash.get(tokenHash);
+  if (!sess || sess.expiresAt < Date.now()) {
+    if (sess) {
+      activeSessionsByHash.delete(tokenHash);
+      persistStoreToDisk();
+    }
+    return null;
+  }
+  return merchantAccountsByUid.get(sess.uid) ?? null;
+}
+
+function toPublicMerchantUser(acc: ServerMerchantAccount) {
+  return {
+    uid: acc.uid,
+    email: acc.email,
+    displayName: acc.displayName,
+    phoneNumber: acc.mobile,
+    emailVerified: acc.emailVerified,
+    phoneVerified: acc.phoneVerified,
+  };
+}
+
+async function issueEmailVerificationOtp(
+  acc: ServerMerchantAccount,
+): Promise<{ deliveryMode: 'EMAIL' | 'PREVIEW'; previewOtp?: string }> {
+  const code = String(randomInt(100000, 999999));
+  pendingEmailOtps.set(acc.uid, {
+    codeHash: hashOtpCode(acc.uid, code),
+    expiresAt: Date.now() + 10 * 60 * 1000,
+    attempts: 0,
+  });
+
+  const resendApiKey = process.env['RESEND_API_KEY']?.trim();
+  const emailFrom = process.env['EMAIL_FROM']?.trim() || 'EcomSentrix <onboarding@resend.dev>';
+  if (resendApiKey) {
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: emailFrom,
+          to: [acc.email],
+          subject: 'Verify your EcomSentrix email address',
+          text: `Your EcomSentrix verification code is ${code}. It expires in 10 minutes.`,
+        }),
+      });
+      if (resp.ok) {
+        return { deliveryMode: 'EMAIL' };
+      }
+    } catch {
+      // Fallback to preview code if external SMTP/Resend provider is unreachable
+    }
+  }
+  return { deliveryMode: 'PREVIEW', previewOtp: code };
+}
+
+function isStrongPassword(pw: string): boolean {
+  return pw.length >= 8 && /[A-Z]/.test(pw) && /[0-9]/.test(pw) && /[^A-Za-z0-9]/.test(pw);
+}
+
+app.post('/api/v1/auth/signup', async (req, res) => {
+  const firstName = typeof req.body?.firstName === 'string' ? req.body.firstName.trim().slice(0, 40) : '';
+  const lastName = typeof req.body?.lastName === 'string' ? req.body.lastName.trim().slice(0, 40) : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+  const rawMobile = typeof req.body?.mobile === 'string' ? req.body.mobile.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+  if (!firstName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Please provide a valid name and email address.' });
+    return;
+  }
+  if (!isStrongPassword(password)) {
+    res.status(400).json({
+      error: 'Password must be at least 8 characters with 1 uppercase letter, 1 number, and 1 special symbol.',
+    });
+    return;
+  }
+  if (merchantAccountsByEmail.has(email)) {
+    res.status(409).json({ error: 'An account with this email already exists. Please sign in instead.' });
+    return;
+  }
+
+  const normalizedPhone = normalizeBdPhoneServer(rawMobile);
+  const mobile = normalizedPhone.startsWith('01')
+    ? normalizedPhone
+    : normalizedPhone.startsWith('1') && normalizedPhone.length === 10
+      ? `0${normalizedPhone}`
+      : rawMobile.slice(0, 20);
+
+  const salt = randomBytes(16).toString('hex');
+  const account: ServerMerchantAccount = {
+    uid: `merch_${randomBytes(10).toString('hex')}`,
+    email,
+    firstName,
+    lastName,
+    displayName: `${firstName} ${lastName}`.trim(),
+    mobile,
+    passwordSalt: salt,
+    passwordHash: hashPasswordScrypt(password, salt),
+    emailVerified: false,
+    phoneVerified: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  merchantAccountsByEmail.set(email, account);
+  merchantAccountsByUid.set(account.uid, account);
+
+  const session = createOpaqueSession(account, true);
+  setSessionCookie(req, res, session.token, session.maxAgeSec);
+  const otpInfo = await issueEmailVerificationOtp(account);
+
+  res.status(201).json({
+    token: session.token,
+    user: toPublicMerchantUser(account),
+    verification: {
+      emailVerified: false,
+      phoneVerified: false,
+      phoneVerificationEnabled: false,
+      deliveryMode: otpInfo.deliveryMode,
+      ...(otpInfo.previewOtp ? { previewOtp: otpInfo.previewOtp } : {}),
+    },
+  });
+});
+
+app.post('/api/v1/auth/signin', async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 160) : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const rememberMe = req.body?.rememberMe !== false;
+
+  if (!email || !password) {
+    res.status(400).json({ error: 'Please enter both email and password.' });
+    return;
+  }
+
+  const account = merchantAccountsByEmail.get(email);
+  if (!account || !verifyPasswordScrypt(password, account.passwordSalt, account.passwordHash)) {
+    res.status(401).json({ error: 'Invalid email or password. Please check your credentials and try again.' });
+    return;
+  }
+
+  const session = createOpaqueSession(account, rememberMe);
+  setSessionCookie(req, res, session.token, session.maxAgeSec);
+  let otpInfo: { deliveryMode: 'EMAIL' | 'PREVIEW'; previewOtp?: string } | null = null;
+  if (!account.emailVerified) {
+    otpInfo = await issueEmailVerificationOtp(account);
+  }
+
+  res.json({
+    token: session.token,
+    user: toPublicMerchantUser(account),
+    verification: {
+      emailVerified: account.emailVerified,
+      phoneVerified: account.phoneVerified,
+      phoneVerificationEnabled: false,
+      deliveryMode: otpInfo?.deliveryMode ?? 'PREVIEW',
+      ...(otpInfo?.previewOtp ? { previewOtp: otpInfo.previewOtp } : {}),
+    },
+  });
+});
+
+app.get('/api/v1/auth/session', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const resolved = resolveSessionToken(req);
+  if (!resolved) {
+    res.json({ authenticated: false, user: null });
+    return;
+  }
+  const tokenHash = hashSessionToken(resolved.token);
+  const sess = activeSessionsByHash.get(tokenHash);
+  if (!sess || sess.expiresAt < Date.now()) {
+    if (sess) {
+      activeSessionsByHash.delete(tokenHash);
+      persistStoreToDisk();
+    }
+    clearSessionCookie(req, res);
+    res.json({ authenticated: false, user: null });
+    return;
+  }
+  const account = merchantAccountsByUid.get(sess.uid);
+  if (!account) {
+    activeSessionsByHash.delete(tokenHash);
+    persistStoreToDisk();
+    clearSessionCookie(req, res);
+    res.json({ authenticated: false, user: null });
+    return;
+  }
+  res.json({
+    authenticated: true,
+    token: resolved.token,
+    user: toPublicMerchantUser(account),
+  });
+});
+
+app.post('/api/v1/auth/signout', (req, res) => {
+  const resolved = resolveSessionToken(req);
+  if (resolved) {
+    if (resolved.viaCookie && !isSameOriginMutationSafe(req)) {
+      res.status(403).json({ error: 'Cross-origin signout blocked.' });
+      return;
+    }
+    const tokenHash = hashSessionToken(resolved.token);
+    if (activeSessionsByHash.delete(tokenHash)) {
+      persistStoreToDisk();
+    }
+  }
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/auth/send-email-otp', async (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const otpInfo = await issueEmailVerificationOtp(account);
+  res.json({
+    ok: true,
+    deliveryMode: otpInfo.deliveryMode,
+    ...(otpInfo.previewOtp ? { previewOtp: otpInfo.previewOtp } : {}),
+  });
+});
+
+app.post('/api/v1/auth/verify-email-otp', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\D/g, '').slice(0, 6) : '';
+  if (code.length !== 6) {
+    res.status(400).json({ error: 'Please enter the 6-digit verification code.' });
+    return;
+  }
+
+  const pending = pendingEmailOtps.get(account.uid);
+  if (!pending || pending.expiresAt < Date.now()) {
+    pendingEmailOtps.delete(account.uid);
+    res.status(400).json({ error: 'Verification code expired. Please resend a new code.' });
+    return;
+  }
+  if (pending.attempts >= 5) {
+    pendingEmailOtps.delete(account.uid);
+    res.status(429).json({ error: 'Too many invalid attempts. Please request a new verification code.' });
+    return;
+  }
+
+  pending.attempts += 1;
+  const candidateBuf = Buffer.from(hashOtpCode(account.uid, code), 'hex');
+  const storedBuf = Buffer.from(pending.codeHash, 'hex');
+  if (candidateBuf.length !== storedBuf.length || !timingSafeEqual(candidateBuf, storedBuf)) {
+    res.status(400).json({ error: 'Incorrect verification code. Please try again.' });
+    return;
+  }
+
+  pendingEmailOtps.delete(account.uid);
+  account.emailVerified = true;
+  persistStoreToDisk();
+  res.json({
+    verified: true,
+    user: toPublicMerchantUser(account),
+  });
+});
+
+app.post('/api/v1/auth/reset-password', (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Please enter a valid email address.' });
+    return;
+  }
+  // Always return a generic response so registered emails cannot be enumerated
+  res.json({
+    ok: true,
+    message: `If an account exists for ${email}, password reset instructions have been prepared.`,
+  });
+});
+
+app.get('/api/v1/merchant/stores', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!account.emailVerified) {
+    res.status(403).json({ error: 'Please verify your email address first.' });
+    return;
+  }
+  res.json({ stores: merchantStoresByUid.get(account.uid) ?? [] });
+});
+
+app.post('/api/v1/merchant/stores', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!account.emailVerified) {
+    res.status(403).json({ error: 'Please verify your email address before creating a store.' });
+    return;
+  }
+
+  const tenant = req.body?.tenant;
+  if (
+    !tenant ||
+    typeof tenant !== 'object' ||
+    typeof tenant.id !== 'string' ||
+    typeof tenant.name !== 'string' ||
+    typeof tenant.slug !== 'string'
+  ) {
+    res.status(400).json({ error: 'Invalid store payload.' });
+    return;
+  }
+
+  let cleanSlug = tenant.slug
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+  if (cleanSlug.length < 2) {
+    res.status(400).json({ error: 'Invalid store URL slug.' });
+    return;
+  }
+  const existingSlugStore = merchantStoresBySlug.get(cleanSlug);
+  if (existingSlugStore && existingSlugStore['ownerUid'] !== account.uid) {
+    cleanSlug = `${cleanSlug}-${Date.now().toString().slice(-4)}`;
+  }
+
+  const storeId = `store_${cleanSlug}`;
+  const rawTheme =
+    tenant.themeConfig && typeof tenant.themeConfig === 'object'
+      ? { ...(tenant.themeConfig as Record<string, unknown>) }
+      : undefined;
+  if (rawTheme && 'heroImageUrl' in rawTheme) {
+    rawTheme['heroImageUrl'] = sanitizeSafeAssetUrl(rawTheme['heroImageUrl']);
+  }
+
+  const subscriptionMode =
+    req.body?.subscriptionMode === 'PAID_PENDING' ? 'PAID_PENDING' : 'TRIAL';
+  const requestedTrialDays = Math.min(
+    90,
+    Math.max(1, Math.floor(Number(tenant.subscriptionDaysLeft) || 14)),
+  );
+  const isPaidPending = subscriptionMode === 'PAID_PENDING';
+
+  const nowIso = new Date().toISOString();
+  const sanitizedTenant: Record<string, unknown> = {
+    ...(tenant as Record<string, unknown>),
+    id: storeId,
+    slug: cleanSlug,
+    name: tenant.name.trim().slice(0, 80),
+    ownerUid: account.uid,
+    staffUids: [account.uid],
+    domainVerified: false,
+    grantedFeatures: [],
+    revokedFeatures: [],
+    unlockedThemeIds: [],
+    unlockedBlockIds: [],
+    subscriptionStatus: isPaidPending ? 'EXPIRED' : 'TRIAL',
+    subscriptionDaysLeft: isPaidPending ? 0 : requestedTrialDays,
+    active: !isPaidPending,
+    storageSource: 'SERVER',
+    ...(rawTheme ? { themeConfig: rawTheme } : {}),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  syncServerStoreRecord(sanitizedTenant);
+  if (!merchantCatalogByTenantId.has(storeId)) {
+    merchantCatalogByTenantId.set(storeId, buildStarterServerCatalog(storeId, account.uid));
+  }
+  persistStoreToDisk();
+  res.status(201).json({ store: sanitizedTenant });
+});
+
+app.patch('/api/v1/merchant/stores/:storeId', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!account.emailVerified) {
+    res.status(403).json({ error: 'Please verify your email address first.' });
+    return;
+  }
+
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+
+  const patch = req.body?.patch;
+  if (!patch || typeof patch !== 'object') {
+    res.status(400).json({ error: 'Invalid update payload.' });
+    return;
+  }
+
+  const filteredPatch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch as Record<string, unknown>)) {
+    if (!ALLOWED_MERCHANT_PATCH_KEYS.has(key)) continue;
+    if (key === 'name' && typeof value === 'string') {
+      const trimmed = value.trim().slice(0, 80);
+      if (trimmed.length >= 2) filteredPatch['name'] = trimmed;
+    } else if (key === 'themeConfig' && value && typeof value === 'object') {
+      const themeCopy = { ...(value as Record<string, unknown>) };
+      if ('heroImageUrl' in themeCopy) {
+        themeCopy['heroImageUrl'] = sanitizeSafeAssetUrl(themeCopy['heroImageUrl']);
+      }
+      filteredPatch['themeConfig'] = themeCopy;
+    } else {
+      filteredPatch[key] = value;
+    }
+  }
+
+  const updatedStore: Record<string, unknown> = {
+    ...existing,
+    ...filteredPatch,
+    id: existing['id'],
+    slug: existing['slug'],
+    ownerUid: account.uid,
+    subscriptionStatus: existing['subscriptionStatus'],
+    active: Boolean(existing['active']),
+    storageSource: 'SERVER',
+    updatedAt: new Date().toISOString(),
+  };
+
+  syncServerStoreRecord(updatedStore);
+  persistStoreToDisk();
+  res.json({ store: updatedStore });
+});
+
+app.get('/api/v1/merchant/subscription-requests', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const mine = serverSubscriptionRequests.filter((r) => r['requesterUid'] === account.uid);
+  res.json({ subscriptionRequests: mine });
+});
+
+app.post('/api/v1/merchant/subscription-requests', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const body = req.body as Record<string, unknown> | undefined;
+  const tenantId = typeof body?.['tenantId'] === 'string' ? body['tenantId'].trim().slice(0, 128) : '';
+  const store = merchantStoresById.get(tenantId);
+  if (!store || store['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+
+  const allowedTypes = new Set(['PACKAGE_UPGRADE', 'FEATURE_UNLOCK', 'THEME_UNLOCK', 'BLOCK_UNLOCK']);
+  const requestType =
+    typeof body?.['requestType'] === 'string' && allowedTypes.has(body['requestType'])
+      ? body['requestType']
+      : 'PACKAGE_UPGRADE';
+  const targetKey =
+    typeof body?.['targetKey'] === 'string'
+      ? body['targetKey'].replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+      : '';
+  const targetLabel =
+    typeof body?.['targetLabel'] === 'string' ? body['targetLabel'].trim().slice(0, 100) : targetKey;
+  const amountBdt = Math.min(1000000, Math.max(0, Number(body?.['amountBdt']) || 0));
+  const allowedPay = new Set(['BKASH_MANUAL', 'NAGAD_MANUAL', 'BANK_TRANSFER', 'AUTO_GATEWAY']);
+  const paymentMethod =
+    typeof body?.['paymentMethod'] === 'string' && allowedPay.has(body['paymentMethod'])
+      ? body['paymentMethod']
+      : 'BKASH_MANUAL';
+  const trxId = typeof body?.['trxId'] === 'string' ? body['trxId'].trim().slice(0, 64) : '';
+  const senderPhone =
+    typeof body?.['senderPhone'] === 'string' ? body['senderPhone'].trim().slice(0, 24) : '';
+  const rawCycleMonths = Number(body?.['billingCycleMonths']);
+  const billingCycleMonths =
+    Number.isFinite(rawCycleMonths) && rawCycleMonths >= 1 && rawCycleMonths <= 36
+      ? Math.floor(rawCycleMonths)
+      : undefined;
+
+  if (!targetKey || trxId.length < 4) {
+    res.status(400).json({ error: 'Please provide a valid package/target and payment Transaction ID (min 4 chars).' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const reqRecord: Record<string, unknown> = {
+    id: `sub_${Date.now()}_${randomBytes(3).toString('hex')}`,
+    tenantId,
+    tenantName: String(store['name'] || tenantId),
+    requesterUid: account.uid,
+    requestType,
+    targetKey,
+    targetLabel,
+    amountBdt,
+    paymentMethod,
+    trxId,
+    senderPhone,
+    ...(billingCycleMonths ? { billingCycleMonths } : {}),
+    status: 'PENDING_REVIEW',
+    storageSource: 'SERVER',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  serverSubscriptionRequests.unshift(reqRecord);
+  persistStoreToDisk();
+  res.status(201).json({ request: reqRecord });
+});
+
+// =============================================================================
+// SUPER ADMIN SERVER-BACKED TENANT & BILLING MANAGEMENT API
+// =============================================================================
+
+app.get('/api/v1/super-admin/tenants', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const stores = Array.from(merchantStoresById.values()).map((s) => ({
+    ...s,
+    storageSource: 'SERVER',
+  }));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    stores,
+    subscriptionRequests: serverSubscriptionRequests,
+  });
+});
+
+app.patch('/api/v1/super-admin/tenants/:storeId', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing) {
+    res.status(404).json({ error: 'Server store not found.' });
+    return;
+  }
+  const patch = req.body?.patch as Record<string, unknown> | undefined;
+  if (!patch || typeof patch !== 'object') {
+    res.status(400).json({ error: 'Invalid update payload.' });
+    return;
+  }
+
+  const allowedStatuses = new Set(['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED']);
+  const next: Record<string, unknown> = { ...existing };
+
+  if (typeof patch['packageId'] === 'string' && patch['packageId'].trim()) {
+    next['packageId'] = patch['packageId'].replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  }
+  if (typeof patch['packageName'] === 'string' && patch['packageName'].trim()) {
+    next['packageName'] = patch['packageName'].trim().slice(0, 80);
+  }
+  if (typeof patch['subscriptionStatus'] === 'string' && allowedStatuses.has(patch['subscriptionStatus'])) {
+    next['subscriptionStatus'] = patch['subscriptionStatus'];
+    next['active'] = patch['subscriptionStatus'] === 'ACTIVE' || patch['subscriptionStatus'] === 'TRIAL';
+    if (patch['subscriptionStatus'] === 'ACTIVE' && Number(next['subscriptionDaysLeft'] ?? 0) <= 0) {
+      next['subscriptionDaysLeft'] = 30;
+      next['subscriptionExpiresAt'] = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    }
+  }
+  if (typeof patch['subscriptionDaysLeft'] === 'number' && Number.isFinite(patch['subscriptionDaysLeft'])) {
+    const clampedDays = Math.max(0, Math.min(3650, Math.floor(patch['subscriptionDaysLeft'])));
+    next['subscriptionDaysLeft'] = clampedDays;
+    next['subscriptionExpiresAt'] = new Date(Date.now() + clampedDays * 86_400_000).toISOString();
+  }
+  if (typeof patch['subscriptionExpiresAt'] === 'string' && patch['subscriptionExpiresAt'].trim()) {
+    next['subscriptionExpiresAt'] = patch['subscriptionExpiresAt'].trim().slice(0, 40);
+  }
+  if (typeof patch['billingCycleMonths'] === 'number' && Number.isFinite(patch['billingCycleMonths'])) {
+    next['billingCycleMonths'] = Math.max(1, Math.min(36, Math.floor(patch['billingCycleMonths'])));
+  }
+  if (typeof patch['domainVerified'] === 'boolean') {
+    next['domainVerified'] = patch['domainVerified'];
+  }
+  if (Array.isArray(patch['grantedFeatures'])) {
+    next['grantedFeatures'] = patch['grantedFeatures']
+      .filter((k): k is string => typeof k === 'string')
+      .slice(0, 64);
+  }
+  if (Array.isArray(patch['revokedFeatures'])) {
+    next['revokedFeatures'] = patch['revokedFeatures']
+      .filter((k): k is string => typeof k === 'string')
+      .slice(0, 64);
+  }
+  if (Array.isArray(patch['unlockedThemeIds'])) {
+    next['unlockedThemeIds'] = patch['unlockedThemeIds']
+      .filter((k): k is string => typeof k === 'string')
+      .slice(0, 32);
+  }
+  if (Array.isArray(patch['unlockedBlockIds'])) {
+    next['unlockedBlockIds'] = patch['unlockedBlockIds']
+      .filter((k): k is string => typeof k === 'string')
+      .slice(0, 64);
+  }
+  if (typeof patch['active'] === 'boolean') {
+    next['active'] = patch['active'];
+  }
+
+  next['storageSource'] = 'SERVER';
+  next['updatedAt'] = new Date().toISOString();
+  syncServerStoreRecord(next);
+  persistStoreToDisk();
+  res.json({ store: next });
+});
+
+app.post('/api/v1/super-admin/subscription-requests/:reqId/review', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const reqId = String(req.params['reqId'] || '').trim();
+  const idx = serverSubscriptionRequests.findIndex((r) => r['id'] === reqId);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Subscription request not found.' });
+    return;
+  }
+  const current = serverSubscriptionRequests[idx];
+  if (current['status'] !== 'PENDING_REVIEW') {
+    res.status(409).json({ error: 'This subscription request has already been processed.' });
+    return;
+  }
+
+  const decision = req.body?.decision === 'APPROVED' ? 'APPROVED' : req.body?.decision === 'REJECTED' ? 'REJECTED' : null;
+  if (!decision) {
+    res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
+    return;
+  }
+
+  const reviewNote =
+    typeof req.body?.reviewNote === 'string'
+      ? req.body.reviewNote.trim().slice(0, 240)
+      : decision === 'APPROVED'
+        ? 'Verified & unlocked by Super Admin'
+        : 'TrxID could not be verified. Contact billing support.';
+  const nowIso = new Date().toISOString();
+
+  const updatedReq: Record<string, unknown> = {
+    ...current,
+    status: decision,
+    reviewNote,
+    updatedAt: nowIso,
+  };
+  serverSubscriptionRequests[idx] = updatedReq;
+
+  let updatedStore: Record<string, unknown> | null = null;
+  if (decision === 'APPROVED') {
+    const storeId = String(current['tenantId'] || '');
+    const store = merchantStoresById.get(storeId);
+    if (store) {
+      const targetKey = String(current['targetKey'] || '');
+      const nextStore: Record<string, unknown> = { ...store, storageSource: 'SERVER', updatedAt: nowIso };
+      if (current['requestType'] === 'PACKAGE_UPGRADE') {
+        const cycleMonths = Number(current['billingCycleMonths']) || 1;
+        const addDays = cycleMonths === 12 ? 365 : cycleMonths === 6 ? 180 : cycleMonths === 3 ? 90 : 30;
+        const nowMs = Date.now();
+        const existingExpMs =
+          typeof store['subscriptionExpiresAt'] === 'string' ? Date.parse(store['subscriptionExpiresAt']) : NaN;
+        const isRenewalOfActive =
+          store['subscriptionStatus'] === 'ACTIVE' &&
+          Number.isFinite(existingExpMs) &&
+          existingExpMs > nowMs &&
+          String(store['packageId'] || '') === targetKey;
+        const baseMs = isRenewalOfActive ? existingExpMs : nowMs;
+        const nextExpiresMs = baseMs + addDays * 86_400_000;
+        const totalDaysLeft = Math.max(1, Math.ceil((nextExpiresMs - nowMs) / 86_400_000));
+
+        nextStore['packageId'] = targetKey;
+        nextStore['packageName'] =
+          typeof req.body?.packageName === 'string' && req.body.packageName.trim()
+            ? req.body.packageName.trim().slice(0, 80)
+            : String(current['targetLabel'] || targetKey);
+        nextStore['subscriptionStatus'] = 'ACTIVE';
+        nextStore['subscriptionDaysLeft'] = totalDaysLeft;
+        nextStore['subscriptionExpiresAt'] = new Date(nextExpiresMs).toISOString();
+        nextStore['billingCycleMonths'] = cycleMonths;
+        nextStore['active'] = true;
+      } else if (current['requestType'] === 'FEATURE_UNLOCK') {
+        const grants = Array.isArray(store['grantedFeatures'])
+          ? (store['grantedFeatures'] as string[])
+          : [];
+        const revokes = Array.isArray(store['revokedFeatures'])
+          ? (store['revokedFeatures'] as string[])
+          : [];
+        nextStore['grantedFeatures'] = Array.from(new Set([...grants, targetKey]));
+        nextStore['revokedFeatures'] = revokes.filter((k) => k !== targetKey);
+      } else if (current['requestType'] === 'THEME_UNLOCK') {
+        const themes = Array.isArray(store['unlockedThemeIds'])
+          ? (store['unlockedThemeIds'] as string[])
+          : [];
+        nextStore['unlockedThemeIds'] = Array.from(new Set([...themes, targetKey]));
+      } else if (current['requestType'] === 'BLOCK_UNLOCK') {
+        const blocks = Array.isArray(store['unlockedBlockIds'])
+          ? (store['unlockedBlockIds'] as string[])
+          : [];
+        nextStore['unlockedBlockIds'] = Array.from(new Set([...blocks, targetKey]));
+      }
+      syncServerStoreRecord(nextStore);
+      updatedStore = nextStore;
+    }
+  }
+
+  persistStoreToDisk();
+  res.json({ request: updatedReq, store: updatedStore });
+});
+
+app.get('/api/v1/merchant/stores/:storeId/catalog', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!account.emailVerified) {
+    res.status(403).json({ error: 'Please verify your email address first.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  let catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    catalog = buildStarterServerCatalog(storeId, account.uid);
+    merchantCatalogByTenantId.set(storeId, catalog);
+  }
+  res.json({
+    categories: catalog.categories,
+    products: catalog.products,
+    orders: catalog.orders,
+    reviews: catalog.reviews,
+  });
+});
+
+app.post('/api/v1/merchant/stores/:storeId/products', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const prod = req.body?.product;
+  if (!prod || typeof prod !== 'object' || typeof prod.id !== 'string' || typeof prod.name !== 'string') {
+    res.status(400).json({ error: 'Invalid product payload.' });
+    return;
+  }
+  let catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    catalog = buildStarterServerCatalog(storeId, account.uid);
+    merchantCatalogByTenantId.set(storeId, catalog);
+  }
+  const nowIso = new Date().toISOString();
+  const safeId = prod.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+  if (!safeId) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const existingIdx = catalog.products.findIndex((p) => p['id'] === safeId);
+  const existingProd = existingIdx >= 0 ? catalog.products[existingIdx] : null;
+  const statusRaw = typeof prod.status === 'string' ? prod.status : 'ACTIVE';
+  const safeStatus = ['ACTIVE', 'DRAFT', 'INACTIVE'].includes(statusRaw) ? statusRaw : 'ACTIVE';
+  const sanitizedProd: Record<string, unknown> = {
+    id: safeId,
+    tenantId: storeId,
+    ownerUid: account.uid,
+    staffUids: [account.uid],
+    name: prod.name.trim().slice(0, 140),
+    slug:
+      typeof prod.slug === 'string'
+        ? prod.slug.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 100)
+        : safeId,
+    categoryId: typeof prod.categoryId === 'string' ? prod.categoryId.slice(0, 100) : '',
+    categoryName: typeof prod.categoryName === 'string' ? prod.categoryName.trim().slice(0, 80) : '',
+    sku: typeof prod.sku === 'string' ? prod.sku.trim().slice(0, 64) : '',
+    regularPrice: Math.max(0, Number(prod.regularPrice) || 0),
+    salePrice: Math.max(0, Number(prod.salePrice) || 0),
+    purchaseCost: Math.max(0, Number(prod.purchaseCost) || 0),
+    stockQty: Math.max(0, Math.floor(Number(prod.stockQty) || 0)),
+    openingStock:
+      existingProd && typeof existingProd['openingStock'] === 'number'
+        ? existingProd['openingStock']
+        : Math.max(0, Math.floor(Number(prod.stockQty) || 0)),
+    lowStockThreshold: Math.max(0, Math.floor(Number(prod.lowStockThreshold) || 5)),
+    desktopImage:
+      sanitizeSafeAssetUrl(prod.desktopImage) ||
+      '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+    description: typeof prod.description === 'string' ? prod.description.trim().slice(0, 2000) : '',
+    tags: Array.isArray(prod.tags)
+      ? prod.tags.filter((t: unknown): t is string => typeof t === 'string').slice(0, 12)
+      : (existingProd?.['tags'] ?? []),
+    variants: Array.isArray(prod.variants)
+      ? prod.variants.slice(0, 30)
+      : (existingProd?.['variants'] ?? []),
+    status: safeStatus,
+    updatedAt: nowIso,
+    createdAt: existingProd?.['createdAt'] || nowIso,
+  };
+  if (existingIdx >= 0) {
+    catalog.products[existingIdx] = sanitizedProd;
+  } else {
+    catalog.products = [sanitizedProd, ...catalog.products];
+  }
+  persistStoreToDisk();
+  res.json({ product: sanitizedProd, products: catalog.products });
+});
+
+app.post('/api/v1/merchant/stores/:storeId/categories', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const cat = req.body?.category;
+  if (!cat || typeof cat !== 'object' || typeof cat.id !== 'string' || typeof cat.name !== 'string') {
+    res.status(400).json({ error: 'Invalid category payload.' });
+    return;
+  }
+  const safeCatId = cat.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+  if (!safeCatId) {
+    res.status(400).json({ error: 'Invalid category ID.' });
+    return;
+  }
+  let catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    catalog = buildStarterServerCatalog(storeId, account.uid);
+    merchantCatalogByTenantId.set(storeId, catalog);
+  }
+  const nowIso = new Date().toISOString();
+  const sanitizedCat: Record<string, unknown> = {
+    id: safeCatId,
+    tenantId: storeId,
+    ownerUid: account.uid,
+    staffUids: [account.uid],
+    name: cat.name.trim().slice(0, 80),
+    slug:
+      typeof cat.slug === 'string'
+        ? cat.slug.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 80)
+        : safeCatId,
+    imageUrl:
+      sanitizeSafeAssetUrl(cat.imageUrl) ||
+      '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+    priority: Math.max(1, Math.floor(Number(cat.priority) || catalog.categories.length + 1)),
+    active: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  catalog.categories = [...catalog.categories.filter((c) => c['id'] !== safeCatId), sanitizedCat];
+  persistStoreToDisk();
+  res.json({ category: sanitizedCat, categories: catalog.categories });
+});
+
+app.patch('/api/v1/merchant/stores/:storeId/orders/:orderId', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const orderId = String(req.params['orderId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  const idx = catalog.orders.findIndex((o) => o['id'] === orderId);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  const allowedStatuses = new Set([
+    'PENDING',
+    'HOLD',
+    'CONFIRMED',
+    'PACKAGING',
+    'SHIPPED',
+    'IN_COURIER',
+    'DELIVERED',
+    'CANCELLED',
+    'RETURN',
+  ]);
+  const nextStatus =
+    typeof req.body?.orderStatus === 'string' && allowedStatuses.has(req.body.orderStatus)
+      ? req.body.orderStatus
+      : undefined;
+  const updatedOrder: Record<string, unknown> = {
+    ...catalog.orders[idx],
+    ...(nextStatus ? { orderStatus: nextStatus } : {}),
+    ...(typeof req.body?.courierName === 'string' ? { courierName: req.body.courierName.slice(0, 64) } : {}),
+    ...(typeof req.body?.trackingCode === 'string' ? { trackingCode: req.body.trackingCode.slice(0, 64) } : {}),
+    ...(typeof req.body?.note === 'string' ? { note: req.body.note.slice(0, 300) } : {}),
+    isRead: true,
+    updatedAt: new Date().toISOString(),
+  };
+  catalog.orders[idx] = updatedOrder;
+  persistStoreToDisk();
+  res.json({ order: updatedOrder });
+});
+
+app.get('/api/v1/storefront/stores/:slug', (req, res) => {
+  const slug = String(req.params['slug'] || '').trim().toLowerCase();
+  const store = merchantStoresBySlug.get(slug);
+  if (!store || store['active'] === false) {
+    res.status(404).json({ error: 'Storefront not found.' });
+    return;
+  }
+  const storeId = String(store['id']);
+  const catalog = merchantCatalogByTenantId.get(storeId) ?? buildStarterServerCatalog(storeId, String(store['ownerUid']));
+  res.json({
+    store: toPublicStorefrontTenant(store),
+    categories: catalog.categories.filter((c) => c['active'] !== false),
+    products: catalog.products.filter((p) => p['status'] === 'ACTIVE'),
+    offers: catalog.offers.filter((o) => o['active'] !== false),
+    reviews: catalog.reviews.filter((r) => r['status'] === 'APPROVED'),
+    blogs: catalog.blogs.filter((b) => b['status'] === 'PUBLISHED'),
+  });
+});
+
+app.post('/api/v1/storefront/stores/:slug/orders', (req, res) => {
+  const slug = String(req.params['slug'] || '').trim().toLowerCase();
+  const store = merchantStoresBySlug.get(slug);
+  if (!store || store['active'] === false) {
+    res.status(404).json({ error: 'Storefront not found.' });
+    return;
+  }
+  const order = req.body?.order;
+  if (
+    !order ||
+    typeof order !== 'object' ||
+    typeof order.customerName !== 'string' ||
+    typeof order.customerPhone !== 'string' ||
+    typeof order.customerAddress !== 'string' ||
+    !Array.isArray(order.items) ||
+    order.items.length === 0
+  ) {
+    res.status(400).json({ error: 'Invalid order details.' });
+    return;
+  }
+  const phone = normalizeBdPhoneServer(order.customerPhone);
+  if (!/^01[3-9]\d{8}$/.test(phone)) {
+    res.status(400).json({ error: 'Valid 11-digit Bangladesh phone number is required.' });
+    return;
+  }
+
+  const storeId = String(store['id']);
+  let catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    catalog = buildStarterServerCatalog(storeId, String(store['ownerUid']));
+    merchantCatalogByTenantId.set(storeId, catalog);
+  }
+
+  // Recompute order line items and totals server-side from catalog prices
+  const sanitizedItems: Record<string, unknown>[] = [];
+  let subtotalSale = 0;
+  let subtotalCost = 0;
+  for (const rawItem of order.items.slice(0, 30)) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const prodId = typeof rawItem.productId === 'string' ? rawItem.productId : '';
+    const catalogProd = catalog.products.find((p) => p['id'] === prodId);
+    const qty = Math.min(99, Math.max(1, Math.floor(Number(rawItem.qty) || 1)));
+    const unitSale = catalogProd
+      ? Math.max(0, Number(catalogProd['salePrice']) || 0)
+      : Math.max(0, Number(rawItem.unitSaleSnapshot) || 0);
+    const unitCost = catalogProd
+      ? Math.max(0, Number(catalogProd['purchaseCost']) || 0)
+      : Math.max(0, Number(rawItem.unitCostSnapshot) || 0);
+    subtotalSale += unitSale * qty;
+    subtotalCost += unitCost * qty;
+    sanitizedItems.push({
+      productId: prodId.slice(0, 100),
+      name: String(catalogProd?.['name'] ?? rawItem.name ?? 'Product').slice(0, 140),
+      sku: String(catalogProd?.['sku'] ?? rawItem.sku ?? '').slice(0, 64),
+      ...(typeof rawItem.variantLabel === 'string'
+        ? { variantLabel: rawItem.variantLabel.slice(0, 80) }
+        : {}),
+      qty,
+      unitCostSnapshot: unitCost,
+      unitSaleSnapshot: unitSale,
+      imageUrl: sanitizeSafeAssetUrl(catalogProd?.['desktopImage'] ?? rawItem.imageUrl),
+    });
+  }
+  if (sanitizedItems.length === 0) {
+    res.status(400).json({ error: 'Order must contain at least one valid item.' });
+    return;
+  }
+
+  const deliveryZone = order.deliveryZone === 'OUTSIDE_DHAKA' ? 'OUTSIDE_DHAKA' : 'INSIDE_DHAKA';
+  const delCfg = (store['deliveryConfig'] ?? {}) as Record<string, unknown>;
+  const freeAbove = Number(delCfg['freeDeliveryAbove'] ?? 0);
+  const deliveryCharge =
+    freeAbove > 0 && subtotalSale >= freeAbove
+      ? 0
+      : deliveryZone === 'INSIDE_DHAKA'
+        ? Number(delCfg['insideDhakaCharge'] ?? 60)
+        : Number(delCfg['outsideDhakaCharge'] ?? 120);
+  const grandTotal = subtotalSale + deliveryCharge;
+
+  const allowedPay = new Set(['COD', 'BKASH', 'NAGAD', 'SSLCOMMERZ']);
+  const paymentMethod =
+    typeof order.paymentMethod === 'string' && allowedPay.has(order.paymentMethod)
+      ? order.paymentMethod
+      : 'COD';
+
+  const nowIso = new Date().toISOString();
+  const ordId = `ord_${Date.now()}`;
+  const invCfg = (store['invoiceSettings'] ?? {}) as Record<string, unknown>;
+  const prefix = typeof invCfg['prefix'] === 'string' ? invCfg['prefix'].slice(0, 8) : 'ORD';
+  const ordNum =
+    typeof order.orderNumber === 'string' && /^[A-Z0-9-]{3,24}$/.test(order.orderNumber)
+      ? order.orderNumber
+      : `${prefix}-${Date.now().toString().slice(-5)}`;
+
+  const safeOrder: Record<string, unknown> = {
+    id: ordId,
+    tenantId: storeId,
+    ownerUid: store['ownerUid'],
+    staffUids: [store['ownerUid']],
+    orderNumber: ordNum,
+    customerName: order.customerName.trim().slice(0, 100),
+    customerPhone: phone,
+    customerAddress: order.customerAddress.trim().slice(0, 300),
+    deliveryZone,
+    isRepeatCustomer: false,
+    previousOrderCount: 0,
+    fraudSuccessRate: Math.min(100, Math.max(0, Number(order.fraudSuccessRate) || 100)),
+    fraudRiskLevel: ['LOW', 'MEDIUM', 'HIGH', 'UNKNOWN'].includes(String(order.fraudRiskLevel))
+      ? String(order.fraudRiskLevel)
+      : 'UNKNOWN',
+    items: sanitizedItems,
+    subtotalCostSnapshot: subtotalCost,
+    subtotalSaleSnapshot: subtotalSale,
+    deliveryCharge,
+    discount: 0,
+    grandTotal,
+    paymentMethod,
+    paymentStatus: 'UNPAID',
+    orderStatus: 'PENDING',
+    isRead: false,
+    isPreOrder: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  catalog.orders = [safeOrder, ...catalog.orders];
+  persistStoreToDisk();
+  res.status(201).json({ order: safeOrder });
+});
+
+app.post('/api/v1/storefront/stores/:slug/reviews', (req, res) => {
+  const slug = String(req.params['slug'] || '').trim().toLowerCase();
+  const store = merchantStoresBySlug.get(slug);
+  if (!store || store['active'] === false) {
+    res.status(404).json({ error: 'Storefront not found.' });
+    return;
+  }
+  const review = req.body?.review;
+  if (
+    !review ||
+    typeof review !== 'object' ||
+    typeof review.productId !== 'string' ||
+    typeof review.reviewerName !== 'string' ||
+    typeof review.comment !== 'string'
+  ) {
+    res.status(400).json({ error: 'Invalid review payload.' });
+    return;
+  }
+  const storeId = String(store['id']);
+  let catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    catalog = buildStarterServerCatalog(storeId, String(store['ownerUid']));
+    merchantCatalogByTenantId.set(storeId, catalog);
+  }
+  const nowIso = new Date().toISOString();
+  const safeReview: Record<string, unknown> = {
+    id: `rev_${Date.now()}`,
+    tenantId: storeId,
+    ownerUid: store['ownerUid'],
+    staffUids: [store['ownerUid']],
+    productId: review.productId.slice(0, 128),
+    productName: typeof review.productName === 'string' ? review.productName.slice(0, 140) : '',
+    reviewerName: review.reviewerName.trim().slice(0, 80),
+    reviewerCity: typeof review.reviewerCity === 'string' ? review.reviewerCity.trim().slice(0, 64) : '',
+    rating: Math.min(5, Math.max(1, Number(review.rating) || 5)),
+    comment: review.comment.trim().slice(0, 1000),
+    merchantReply: '',
+    status: 'PENDING',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  catalog.reviews = [safeReview, ...catalog.reviews];
+  persistStoreToDisk();
+  res.status(201).json({ review: safeReview });
 });
 
 /**

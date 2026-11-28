@@ -16,12 +16,7 @@ import { TenantErpService } from '../services/tenant-erp.service';
     <div class="space-y-6">
       <!-- Page Header -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-xl font-bold tracking-tight text-zinc-950">{{ i18n.bi('Accounts, Wallets & P&L Ledger', 'অ্যাকাউন্টস, ওয়ালেট ও লাভ-ক্ষতি খতিয়ান') }}</h1>
-          <p class="text-xs text-zinc-500">
-            {{ i18n.bi('Double-sided store cashbook across Cash, Bank, bKash & Nagad wallets plus real-time COGS & Operating P&L.', 'নগদ, ব্যাংক, বিকাশ ও নগদ ওয়ালেটের ডাবল-এন্ট্রি ক্যাশবুক এবং রিয়েল-টাইম COGS ও অপারেটিং লাভ-ক্ষতি।') }}
-          </p>
-        </div>
+        <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">{{ i18n.bi('Accounts & Ledger', 'অ্যাকাউন্টস ও লেজার') }}</h1>
 
         <div class="flex flex-wrap items-center gap-2">
           <button

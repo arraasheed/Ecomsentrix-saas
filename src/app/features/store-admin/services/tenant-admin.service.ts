@@ -93,9 +93,15 @@ export class TenantAdminService {
   private bindTenantStreams(tenant: Tenant): void {
     this.clearListeners();
     this.boundTenantId = tenant.id;
-    this.loading.set(true);
     const tid = tenant.id;
     const user = this.fb.currentUser();
+
+    if (!this.fb.isFirebaseNativeAuth()) {
+      void this.loadServerTenantCatalog(tenant);
+      return;
+    }
+
+    this.loading.set(true);
     const isOwner = !!user && tenant.ownerUid === user.uid;
     const isSuper = this.fb.isSuperAdmin();
 
@@ -168,6 +174,28 @@ export class TenantAdminService {
     }
   }
 
+  private async loadServerTenantCatalog(tenant: Tenant): Promise<void> {
+    this.loading.set(true);
+    try {
+      const token = this.fb.authBearerToken();
+      if (!token) return;
+      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/catalog`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        categories?: StoreCategory[];
+        products?: StoreProduct[];
+        orders?: StoreOrder[];
+      };
+      this.categories.set([...(data.categories ?? [])].sort((a, b) => a.priority - b.priority));
+      this.products.set(data.products ?? []);
+      this.orders.set(data.orders ?? []);
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
   async updateOrderStatus(
     order: StoreOrder,
     nextStatus: OrderStatus,
@@ -175,6 +203,33 @@ export class TenantAdminService {
   ): Promise<void> {
     const tid = order.tenantId;
     const prev = order.orderStatus;
+
+    if (!this.fb.isFirebaseNativeAuth()) {
+      const token = this.fb.authBearerToken();
+      if (!token) throw new Error('Session expired. Please sign in again.');
+      const resp = await fetch(
+        `/api/v1/merchant/stores/${encodeURIComponent(tid)}/orders/${encodeURIComponent(order.id)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            orderStatus: nextStatus,
+            ...(extras?.courierName !== undefined ? { courierName: extras.courierName } : {}),
+            ...(extras?.trackingCode !== undefined ? { trackingCode: extras.trackingCode } : {}),
+            ...(extras?.note !== undefined ? { note: extras.note } : {}),
+          }),
+        },
+      );
+      const data = (await resp.json()) as { order?: StoreOrder; error?: string };
+      if (!resp.ok || !data.order) {
+        throw new Error(data.error || 'Failed to update order status.');
+      }
+      this.orders.update((list) => list.map((o) => (o.id === order.id ? data.order! : o)));
+      return;
+    }
 
     await this.fb.updateDocData(`tenants/${tid}/orders`, order.id, {
       orderStatus: nextStatus,
@@ -360,6 +415,48 @@ export class TenantAdminService {
     const id = data.id || `prod_${sanitizeId(data.name)}_${Date.now().toString().slice(-4)}`;
     const slug = sanitizeId(data.name) || id;
 
+    if (!this.fb.isFirebaseNativeAuth()) {
+      const token = this.fb.authBearerToken();
+      if (!token) throw new Error('Session expired. Please sign in again.');
+      const existing = this.products().find((p) => p.id === id);
+      const payload: StoreProduct = {
+        id,
+        tenantId: tenant.id,
+        ownerUid: tenant.ownerUid,
+        staffUids: tenant.staffUids,
+        name: data.name.trim(),
+        slug,
+        categoryId: data.categoryId,
+        categoryName: data.categoryName,
+        sku: data.sku.trim(),
+        regularPrice: Number(data.regularPrice),
+        salePrice: Number(data.salePrice),
+        purchaseCost: Number(data.purchaseCost),
+        stockQty: Number(data.stockQty),
+        openingStock: existing?.openingStock ?? Number(data.stockQty),
+        lowStockThreshold: Number(data.lowStockThreshold),
+        desktopImage: data.desktopImage.trim() || '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+        description: data.description.trim(),
+        tags: existing?.tags ?? [],
+        variants: existing?.variants ?? [],
+        status: data.status,
+      };
+      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/products`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ product: payload }),
+      });
+      const resData = (await resp.json()) as { products?: StoreProduct[]; error?: string };
+      if (!resp.ok || !resData.products) {
+        throw new Error(resData.error || 'Failed to save product.');
+      }
+      this.products.set(resData.products);
+      return;
+    }
+
     if (data.id) {
       await this.fb.updateDocData(`tenants/${tenant.id}/products`, id, {
         name: data.name.trim(),
@@ -412,6 +509,25 @@ export class TenantAdminService {
 
   async quickUpdateStock(product: StoreProduct, nextQty: number): Promise<void> {
     const safeQty = Math.max(0, Math.floor(nextQty));
+    if (!this.fb.isFirebaseNativeAuth()) {
+      const token = this.fb.authBearerToken();
+      if (!token) throw new Error('Session expired. Please sign in again.');
+      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(product.tenantId)}/products`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ product: { ...product, stockQty: safeQty } }),
+      });
+      const resData = (await resp.json()) as { products?: StoreProduct[]; error?: string };
+      if (!resp.ok || !resData.products) {
+        throw new Error(resData.error || 'Failed to update stock.');
+      }
+      this.products.set(resData.products);
+      return;
+    }
+
     await this.fb.updateDocData(`tenants/${product.tenantId}/products`, product.id, {
       stockQty: safeQty,
       updatedAt: this.fb.serverTime(),
@@ -443,6 +559,38 @@ export class TenantAdminService {
     if (!tenant) return;
     const slug = sanitizeId(name);
     const id = `cat_${slug}_${Date.now().toString().slice(-3)}`;
+
+    if (!this.fb.isFirebaseNativeAuth()) {
+      const token = this.fb.authBearerToken();
+      if (!token) throw new Error('Session expired. Please sign in again.');
+      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/categories`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          category: {
+            id,
+            tenantId: tenant.id,
+            ownerUid: tenant.ownerUid,
+            staffUids: tenant.staffUids,
+            name: name.trim(),
+            slug,
+            imageUrl: imageUrl || '/src/assets/images/product_panjabi_navy_1795042507249.jpg',
+            priority: this.categories().length + 1,
+            active: true,
+          },
+        }),
+      });
+      const resData = (await resp.json()) as { categories?: StoreCategory[]; error?: string };
+      if (!resp.ok || !resData.categories) {
+        throw new Error(resData.error || 'Failed to save category.');
+      }
+      this.categories.set([...resData.categories].sort((a, b) => a.priority - b.priority));
+      return;
+    }
+
     await this.fb.setDocData(
       `tenants/${tenant.id}/categories`,
       id,
@@ -466,6 +614,31 @@ export class TenantAdminService {
   async updateTenantSettings(patch: Partial<Tenant>): Promise<void> {
     const tenant = this.saas.activeTenant();
     if (!tenant) return;
+
+    if (!this.fb.isFirebaseNativeAuth()) {
+      const token = this.fb.authBearerToken();
+      if (!token) {
+        throw new Error('Session expired. Please sign in again.');
+      }
+      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ patch }),
+      });
+      const data = (await resp.json()) as { store?: Tenant; error?: string };
+      if (!resp.ok || !data.store) {
+        throw new Error(data.error || 'Unable to publish store changes.');
+      }
+      this.saas.activeTenant.set(data.store);
+      this.saas.myTenants.update((list) =>
+        list.map((t) => (t.id === data.store!.id ? data.store! : t)),
+      );
+      return;
+    }
+
     await this.fb.updateDocData('tenants', tenant.id, {
       ...patch,
       updatedAt: this.fb.serverTime(),
@@ -490,6 +663,19 @@ export class TenantAdminService {
     const tenant = this.saas.activeTenant();
     const user = this.fb.currentUser();
     if (!tenant || !user?.email) return;
+
+    if (!this.fb.isFirebaseNativeAuth()) {
+      const current = this.secrets();
+      this.secrets.set({
+        ...(current ?? {
+          tenantId: tenant.id,
+          ownerUid: tenant.ownerUid,
+          ownerEmail: user.email,
+        }),
+        ...patch,
+      } as TenantSecrets);
+      return;
+    }
 
     const current = this.secrets();
     if (current) {
@@ -524,35 +710,75 @@ export class TenantAdminService {
     paymentMethod: 'BKASH_MANUAL' | 'NAGAD_MANUAL' | 'BANK_TRANSFER' | 'AUTO_GATEWAY';
     trxId: string;
     senderPhone: string;
+    billingCycleMonths?: number;
   }): Promise<void> {
     const tenant = this.saas.activeTenant();
     const user = this.fb.currentUser();
     if (!tenant || !user) throw new Error('Sign in required.');
 
-    const id = `req_${Date.now()}`;
-    await this.fb.setDocData(
-      'subscriptionRequests',
-      id,
-      {
-        id,
-        tenantId: tenant.id,
-        tenantName: tenant.name,
-        requesterUid: user.uid,
-        requestType: params.requestType,
-        targetKey: params.targetKey,
-        targetLabel: params.targetLabel,
-        amountBdt: Number(params.amountBdt),
-        paymentMethod: params.paymentMethod,
-        trxId: params.trxId.trim(),
-        senderPhone: params.senderPhone.trim(),
-        status: 'PENDING_REVIEW',
-        reviewNote: '',
-        createdAt: this.fb.serverTime(),
-        updatedAt: this.fb.serverTime(),
-      },
-      OperationType.CREATE,
-    );
-    await this.saas.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+    await this.saas.submitSubscriptionRequest({
+      tenant,
+      requestType: params.requestType,
+      targetKey: params.targetKey,
+      targetLabel: params.targetLabel,
+      amountBdt: Number(params.amountBdt),
+      paymentMethod: params.paymentMethod,
+      trxId: params.trxId,
+      senderPhone: params.senderPhone,
+      billingCycleMonths: params.billingCycleMonths,
+    });
+  }
+
+  async ensureGracePeriodNotification(graceDaysLeft: number, expiresAtIso: string | null): Promise<void> {
+    const tenant = this.saas.activeTenant();
+    if (!tenant) return;
+    const dateKey = (expiresAtIso ? expiresAtIso.slice(0, 10) : new Date().toISOString().slice(0, 10)).replace(/[^0-9]/g, '');
+    const notifId = `notif_grace_${dateKey || 'active'}`;
+    if (this.notifications().some((n) => n.id === notifId)) {
+      return;
+    }
+
+    const title = `Subscription Expired — ${graceDaysLeft} Extra Grace Day${graceDaysLeft === 1 ? '' : 's'} Left`;
+    const body = `Your package validity has ended. Renew within ${graceDaysLeft} day(s) from Billing to keep Store Admin unlocked. Your storefront remains online.`;
+
+    if (!this.fb.isFirebaseNativeAuth() || tenant.storageSource === 'SERVER') {
+      this.notifications.update((list) => [
+        {
+          id: notifId,
+          tenantId: tenant.id,
+          ownerUid: tenant.ownerUid,
+          staffUids: tenant.staffUids,
+          type: 'SYSTEM',
+          title,
+          body,
+          isRead: false,
+          createdAt: new Date().toISOString(),
+        },
+        ...list,
+      ]);
+      return;
+    }
+
+    try {
+      await this.fb.setDocData(
+        `tenants/${tenant.id}/notifications`,
+        notifId,
+        {
+          id: notifId,
+          tenantId: tenant.id,
+          ownerUid: tenant.ownerUid,
+          staffUids: tenant.staffUids ?? [tenant.ownerUid],
+          type: 'SYSTEM',
+          title,
+          body,
+          isRead: false,
+          createdAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+    } catch {
+      // Ignore duplicate creation race if already present in Firestore
+    }
   }
 
   async addStaffMember(uid: string, displayName: string, email: string, role: TenantRole): Promise<void> {

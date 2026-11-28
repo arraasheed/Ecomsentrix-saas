@@ -25,12 +25,7 @@ import { TenantAdminService } from '../services/tenant-admin.service';
     <div class="space-y-6">
       <!-- Top Studio Header -->
       <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">
-        <div>
-          <h1 class="text-lg font-bold tracking-tight text-zinc-950">{{ i18n.bi('Plug & Play Theme Studio & Fonts', 'প্লাগ অ্যান্ড প্লে থিম স্টুডিও ও ফন্ট') }}</h1>
-          <p class="mt-0.5 text-xs text-zinc-600">
-            {{ i18n.bi('Mix & match Headers, Sliders, Categories, Product Cards & Footers. Preview any locked block on your live storefront before unlocking.', 'হেডার, স্লাইডার, ক্যাটাগরি, প্রোডাক্ট কার্ড ও ফুটার সাজিয়ে নিন। আনলক করার আগেই লাইভ প্রিভিউ দেখে নিতে পারবেন।') }}
-          </p>
-        </div>
+        <h1 class="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">{{ i18n.bi('Theme Studio', 'থিম স্টুডিও') }}</h1>
 
         <div class="flex flex-wrap items-center gap-2">
           @if (saas.activeTenant(); as tenant) {
@@ -565,7 +560,20 @@ export class AdminThemeBuilderPage {
       };
       await this.tenantAdmin.updateTenantThemeConfig(nextCfg, f.storeFontEn, f.storeFontBn);
       this.fonts.applyStoreFonts(f.storeFontEn, f.storeFontBn, this.saas.customFonts());
-      this.toast.show('Storefront Published', 'Theme layout and typography are live on your storefront.', 'success');
+      this.toast.show(
+        this.i18n.bi('Storefront Published', 'স্টোরফ্রন্ট পাবলিশ হয়েছে'),
+        this.i18n.bi(
+          'Theme layout and typography are now live on your storefront.',
+          'আপনার থিম লেআউট ও ফন্ট স্টোরফ্রন্টে লাইভ হয়ে গেছে।',
+        ),
+        'success',
+      );
+    } catch (err) {
+      this.toast.show(
+        this.i18n.bi('Publish Failed', 'পাবলিশ করা যায়নি'),
+        err instanceof Error ? err.message : 'Unable to save storefront changes.',
+        'danger',
+      );
     } finally {
       this.saving.set(false);
     }
@@ -577,6 +585,27 @@ export class AdminThemeBuilderPage {
     if (!tenant || !user || this.customFontForm.invalid) return;
     const v = this.customFontForm.getRawValue();
     const id = `font_${sanitizeId(v.familyName)}_${Date.now().toString().slice(-4)}`;
+
+    if (!this.fbService.isFirebaseNativeAuth()) {
+      this.saas.customFonts.update((list) => [
+        ...list,
+        {
+          id,
+          scope: 'STORE',
+          tenantId: tenant.id,
+          ownerUid: user.uid,
+          language: v.language,
+          familyName: v.familyName.trim(),
+          sourceType: v.sourceType,
+          fontUrl: v.fontUrl.trim(),
+          active: true,
+        },
+      ]);
+      this.customFontForm.reset({ familyName: '', language: 'BN', sourceType: 'WOFF2_URL', fontUrl: '' });
+      this.toast.show('Custom font added', `${v.familyName} is now selectable for your storefront.`, 'success');
+      return;
+    }
+
     await this.fbService.setDocData(
       'customFonts',
       id,

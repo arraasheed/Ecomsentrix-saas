@@ -45,6 +45,10 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
     <div
       class="min-h-screen bg-[#fafaf9] text-zinc-950 flex flex-col"
       [style.font-family]="storeFontStack()"
+      [style.--brand-primary]="activeAccentColor()"
+      [style.--brand-accent]="activeAccentColor()"
+      [style.--color-primary]="activeAccentColor()"
+      [style.--color-ring]="activeAccentColor()"
     >
       @if (loading()) {
         <div class="mx-auto w-full max-w-7xl px-4 sm:px-6 py-10 space-y-6">
@@ -1467,6 +1471,7 @@ export class StorefrontPage {
   private readonly queryParams = toSignal(this.route.queryParamMap);
 
   readonly loading = signal(true);
+  readonly serverBackedStore = signal(false);
   readonly tenant = signal<Tenant | null>(null);
   readonly categories = signal<StoreCategory[]>([]);
   readonly products = signal<StoreProduct[]>([]);
@@ -1666,6 +1671,7 @@ export class StorefrontPage {
 
   private async loadStore(slug: string): Promise<void> {
     this.loading.set(true);
+    this.serverBackedStore.set(false);
     try {
       const matched = await this.fb.listDocs<Tenant>(
         'tenants',
@@ -1673,26 +1679,58 @@ export class StorefrontPage {
         where('active', '==', true),
       );
       const found = matched[0] ?? null;
-      this.tenant.set(found);
-      if (!found) return;
+      if (found) {
+        this.tenant.set(found);
+        const qp = this.queryParams();
+        this.fonts.applyStoreFonts(
+          qp?.get('pEn') || found.storeFontEn,
+          qp?.get('pBn') || found.storeFontBn,
+          this.saas.customFonts(),
+        );
 
+        const [cats, prods, offs, revs] = await Promise.all([
+          this.fb.listDocs<StoreCategory>(`tenants/${found.id}/categories`, where('active', '==', true)),
+          this.fb.listDocs<StoreProduct>(`tenants/${found.id}/products`, where('status', '==', 'ACTIVE')),
+          this.fb.listDocs<StoreOffer>(`tenants/${found.id}/offers`, where('active', '==', true)),
+          this.fb.listDocs<ProductReview>(`tenants/${found.id}/reviews`, where('status', '==', 'APPROVED')),
+        ]);
+        this.categories.set([...cats].sort((a, b) => a.priority - b.priority));
+        this.products.set(prods);
+        this.activeOffers.set(offs);
+        this.reviews.set(revs);
+        void this.refreshClientFingerprint();
+        return;
+      }
+
+      // Fallback: load stores provisioned by server-authenticated Email/Password merchants
+      const resp = await fetch(`/api/v1/storefront/stores/${encodeURIComponent(slug)}`);
+      if (!resp.ok) {
+        this.tenant.set(null);
+        return;
+      }
+      const data = (await resp.json()) as {
+        store?: Tenant;
+        categories?: StoreCategory[];
+        products?: StoreProduct[];
+        offers?: StoreOffer[];
+        reviews?: ProductReview[];
+      };
+      if (!data.store) {
+        this.tenant.set(null);
+        return;
+      }
+      this.serverBackedStore.set(true);
+      this.tenant.set(data.store);
       const qp = this.queryParams();
       this.fonts.applyStoreFonts(
-        qp?.get('pEn') || found.storeFontEn,
-        qp?.get('pBn') || found.storeFontBn,
+        qp?.get('pEn') || data.store.storeFontEn,
+        qp?.get('pBn') || data.store.storeFontBn,
         this.saas.customFonts(),
       );
-
-      const [cats, prods, offs, revs] = await Promise.all([
-        this.fb.listDocs<StoreCategory>(`tenants/${found.id}/categories`, where('active', '==', true)),
-        this.fb.listDocs<StoreProduct>(`tenants/${found.id}/products`, where('status', '==', 'ACTIVE')),
-        this.fb.listDocs<StoreOffer>(`tenants/${found.id}/offers`, where('active', '==', true)),
-        this.fb.listDocs<ProductReview>(`tenants/${found.id}/reviews`, where('status', '==', 'APPROVED')),
-      ]);
-      this.categories.set([...cats].sort((a, b) => a.priority - b.priority));
-      this.products.set(prods);
-      this.activeOffers.set(offs);
-      this.reviews.set(revs);
+      this.categories.set([...(data.categories ?? [])].sort((a, b) => a.priority - b.priority));
+      this.products.set(data.products ?? []);
+      this.activeOffers.set(data.offers ?? []);
+      this.reviews.set(data.reviews ?? []);
       void this.refreshClientFingerprint();
     } finally {
       this.loading.set(false);
@@ -1741,27 +1779,47 @@ export class StorefrontPage {
     try {
       const v = this.reviewForm.getRawValue();
       const reviewId = `rev_${Date.now()}`;
-      await this.fb.setDocData(
-        `tenants/${t.id}/reviews`,
-        reviewId,
-        {
-          id: reviewId,
-          tenantId: t.id,
-          ownerUid: t.ownerUid,
-          staffUids: t.staffUids ?? [t.ownerUid],
-          productId: qv.id,
-          productName: qv.name.slice(0, 140),
-          reviewerName: v.reviewerName.trim().slice(0, 80),
-          ...(v.reviewerCity.trim() ? { reviewerCity: v.reviewerCity.trim().slice(0, 64) } : {}),
-          rating: Number(v.rating),
-          comment: v.comment.trim().slice(0, 1000),
-          merchantReply: '',
-          status: 'PENDING',
-          createdAt: this.fb.serverTime(),
-          updatedAt: this.fb.serverTime(),
-        },
-        OperationType.CREATE,
-      );
+      if (this.serverBackedStore()) {
+        const resp = await fetch(`/api/v1/storefront/stores/${encodeURIComponent(t.slug)}/reviews`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            review: {
+              productId: qv.id,
+              productName: qv.name.slice(0, 140),
+              reviewerName: v.reviewerName.trim().slice(0, 80),
+              reviewerCity: v.reviewerCity.trim().slice(0, 64),
+              rating: Number(v.rating),
+              comment: v.comment.trim().slice(0, 1000),
+            },
+          }),
+        });
+        if (!resp.ok) {
+          throw new Error('Unable to submit review.');
+        }
+      } else {
+        await this.fb.setDocData(
+          `tenants/${t.id}/reviews`,
+          reviewId,
+          {
+            id: reviewId,
+            tenantId: t.id,
+            ownerUid: t.ownerUid,
+            staffUids: t.staffUids ?? [t.ownerUid],
+            productId: qv.id,
+            productName: qv.name.slice(0, 140),
+            reviewerName: v.reviewerName.trim().slice(0, 80),
+            ...(v.reviewerCity.trim() ? { reviewerCity: v.reviewerCity.trim().slice(0, 64) } : {}),
+            rating: Number(v.rating),
+            comment: v.comment.trim().slice(0, 1000),
+            merchantReply: '',
+            status: 'PENDING',
+            createdAt: this.fb.serverTime(),
+            updatedAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        );
+      }
       this.reviewForm.reset({ reviewerName: '', reviewerCity: '', rating: 5, comment: '' });
       this.showReviewForm.set(false);
       this.toast.show(
@@ -1959,7 +2017,7 @@ export class StorefrontPage {
     this.shieldBlockReason.set(blockReason);
 
     // Capture incomplete checkout lead silently for Store Admin Recovery tab
-    if (this.cart().length > 0 && this.lastIncompletePhone !== phone) {
+    if (!this.serverBackedStore() && this.cart().length > 0 && this.lastIncompletePhone !== phone) {
       this.lastIncompletePhone = phone;
       const incId = `inc_${Date.now()}`;
       const summary = this.cart()
@@ -2038,82 +2096,98 @@ export class StorefrontPage {
       const grandTotal = Math.max(0, subtotalSale - discount) + delCharge;
       const fr = this.liveFraudResult();
 
-      await this.fb.setDocData(
-        `tenants/${t.id}/orders`,
-        ordId,
-        {
-          id: ordId,
-          tenantId: t.id,
-          ownerUid: t.ownerUid,
-          staffUids: t.staffUids ?? [t.ownerUid],
-          orderNumber: ordNum,
-          customerName: v.customerName.trim().slice(0, 100),
-          customerPhone: phone,
-          customerAddress: v.customerAddress.trim().slice(0, 300),
-          deliveryZone: v.deliveryZone,
-          isRepeatCustomer: false,
-          previousOrderCount: 0,
-          fraudSuccessRate: fr?.successRate ?? 100,
-          fraudRiskLevel: fr?.riskLevel ?? 'UNKNOWN',
-          items,
-          subtotalCostSnapshot: subtotalCost,
-          subtotalSaleSnapshot: subtotalSale,
-          deliveryCharge: delCharge,
-          discount,
-          grandTotal,
-          paymentMethod: v.paymentMethod,
-          paymentStatus: this.requiresAdvanceDueToRisk() ? 'PARTIAL_ADVANCE' : 'UNPAID',
-          orderStatus: 'PENDING',
-          isRead: false,
-          isPreOrder: false,
-          ...(this.appliedOffer() ? { note: `Promo applied: ${this.appliedOffer()!.code} (-৳${discount})` } : {}),
-          createdAt: this.fb.serverTime(),
-          updatedAt: this.fb.serverTime(),
-        },
-        OperationType.CREATE,
-      );
+      const orderPayload = {
+        id: ordId,
+        tenantId: t.id,
+        ownerUid: t.ownerUid,
+        staffUids: t.staffUids ?? [t.ownerUid],
+        orderNumber: ordNum,
+        customerName: v.customerName.trim().slice(0, 100),
+        customerPhone: phone,
+        customerAddress: v.customerAddress.trim().slice(0, 300),
+        deliveryZone: v.deliveryZone,
+        isRepeatCustomer: false,
+        previousOrderCount: 0,
+        fraudSuccessRate: fr?.successRate ?? 100,
+        fraudRiskLevel: fr?.riskLevel ?? 'UNKNOWN',
+        items,
+        subtotalCostSnapshot: subtotalCost,
+        subtotalSaleSnapshot: subtotalSale,
+        deliveryCharge: delCharge,
+        discount,
+        grandTotal,
+        paymentMethod: v.paymentMethod,
+        paymentStatus: this.requiresAdvanceDueToRisk() ? 'PARTIAL_ADVANCE' : 'UNPAID',
+        orderStatus: 'PENDING',
+        isRead: false,
+        isPreOrder: false,
+        ...(this.appliedOffer() ? { note: `Promo applied: ${this.appliedOffer()!.code} (-৳${discount})` } : {}),
+      };
 
-      // Hold Purchase conversion inside Meta Pixel Isolate outbox
-      await this.fb.setDocData(
-        `tenants/${t.id}/pixelIsolateEvents`,
-        `px_${ordId}`,
-        {
-          id: `px_${ordId}`,
-          tenantId: t.id,
-          ownerUid: t.ownerUid,
-          staffUids: t.staffUids ?? [t.ownerUid],
-          orderId: ordId,
-          orderNumber: ordNum,
-          pixelId: t.pixelPublicConfig?.pixelId || '',
-          eventName: 'Purchase',
-          eventValue: grandTotal,
-          currency: 'BDT',
-          status: 'HELD',
-          lastResponse: 'Held by Meta Pixel Isolate until Delivered status.',
-          createdAt: this.fb.serverTime(),
-          updatedAt: this.fb.serverTime(),
-        },
-        OperationType.CREATE,
-      );
+      if (this.serverBackedStore()) {
+        const resp = await fetch(`/api/v1/storefront/stores/${encodeURIComponent(t.slug)}/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order: orderPayload }),
+        });
+        const data = (await resp.json()) as { error?: string };
+        if (!resp.ok) {
+          throw new Error(data.error || 'Unable to place order.');
+        }
+      } else {
+        await this.fb.setDocData(
+          `tenants/${t.id}/orders`,
+          ordId,
+          {
+            ...orderPayload,
+            createdAt: this.fb.serverTime(),
+            updatedAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        );
 
-      // Push instant New Order alert to Store Admin Inbox
-      const notifId = `notif_${Date.now()}`;
-      await this.fb.setDocData(
-        `tenants/${t.id}/notifications`,
-        notifId,
-        {
-          id: notifId,
-          tenantId: t.id,
-          ownerUid: t.ownerUid,
-          staffUids: t.staffUids ?? [t.ownerUid],
-          type: 'NEW_ORDER',
-          title: `New Order ${ordNum}`,
-          body: `${v.customerName.trim()} (${phone}) placed a ৳${grandTotal} order.`,
-          isRead: false,
-          createdAt: this.fb.serverTime(),
-        },
-        OperationType.CREATE,
-      );
+        // Hold Purchase conversion inside Meta Pixel Isolate outbox
+        await this.fb.setDocData(
+          `tenants/${t.id}/pixelIsolateEvents`,
+          `px_${ordId}`,
+          {
+            id: `px_${ordId}`,
+            tenantId: t.id,
+            ownerUid: t.ownerUid,
+            staffUids: t.staffUids ?? [t.ownerUid],
+            orderId: ordId,
+            orderNumber: ordNum,
+            pixelId: t.pixelPublicConfig?.pixelId || '',
+            eventName: 'Purchase',
+            eventValue: grandTotal,
+            currency: 'BDT',
+            status: 'HELD',
+            lastResponse: 'Held by Meta Pixel Isolate until Delivered status.',
+            createdAt: this.fb.serverTime(),
+            updatedAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        );
+
+        // Push instant New Order alert to Store Admin Inbox
+        const notifId = `notif_${Date.now()}`;
+        await this.fb.setDocData(
+          `tenants/${t.id}/notifications`,
+          notifId,
+          {
+            id: notifId,
+            tenantId: t.id,
+            ownerUid: t.ownerUid,
+            staffUids: t.staffUids ?? [t.ownerUid],
+            type: 'NEW_ORDER',
+            title: `New Order ${ordNum}`,
+            body: `${v.customerName.trim()} (${phone}) placed a ৳${grandTotal} order.`,
+            isRead: false,
+            createdAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        );
+      }
 
       if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
         localStorage.setItem(`ecomsentrix_last_order_${t.id}_${phone}`, String(Date.now()));

@@ -16,29 +16,24 @@ import { TenantAdminService } from '../services/tenant-admin.service';
     <div class="space-y-6 text-xs">
       <!-- Header -->
       <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-xl font-bold tracking-tight text-zinc-950">
-              {{ i18n.bi('Pixel Isolate & CAPI Shield', 'পিক্সেল আইসোলেট ও CAPI শিল্ড') }}
-            </h1>
-            <span
-              class="rounded-md border px-2 py-0.5 text-[10px] font-semibold"
-              [class]="
-                saas.activeTenant()?.pixelPublicConfig?.isolateModeEnabled
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-zinc-200 bg-zinc-100 text-zinc-600'
-              "
-            >
-              {{
-                saas.activeTenant()?.pixelPublicConfig?.isolateModeEnabled
-                  ? i18n.bi('ISOLATION ACTIVE', 'আইসোলেশন চালু')
-                  : i18n.bi('STANDARD MODE', 'সাধারণ মোড')
-              }}
-            </span>
-          </div>
-          <p class="mt-1 text-xs text-zinc-500">
-            {{ i18n.bi('Isolate browser Purchase events on unverified COD orders and dispatch clean server-side Conversions API (CAPI) events upon confirmation or delivery.', 'অযাচাইকৃত COD অর্ডারে ব্রাউজার Purchase ইভেন্ট আটকে রাখুন এবং ভেরিফাইড/ডেলিভার্ড অর্ডারে নির্ভুল সার্ভার CAPI ইভেন্ট পাঠান।') }}
-          </p>
+        <div class="flex items-center gap-2">
+          <h1 class="text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+            {{ i18n.bi('Pixel Isolate', 'পিক্সেল আইসোলেট') }}
+          </h1>
+          <span
+            class="rounded-md border px-2 py-0.5 text-[10px] font-semibold"
+            [class]="
+              saas.activeTenant()?.pixelPublicConfig?.isolateModeEnabled
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+            "
+          >
+            {{
+              saas.activeTenant()?.pixelPublicConfig?.isolateModeEnabled
+                ? i18n.bi('ISOLATION ACTIVE', 'আইসোলেশন চালু')
+                : i18n.bi('STANDARD MODE', 'সাধারণ মোড')
+            }}
+          </span>
         </div>
       </div>
 

@@ -1,0 +1,58 @@
+=== PROMPT FOR GOOGLE AI STUDIO (STEP 1: UI REPLACEMENT - LIGHT & DARK MODE) ===
+
+Replace our existing Fraud Checker API module UI with the new Fraud Shield interface shown in the 6 attached screenshots (Live Check, Review Queue, Customer Details slide-over drawer, Risk Signals, Shield Rules, and Provider Integrations) plus the Verification Channels & Verify Customer modal specified below.
+
+THEME & STYLING RULE (CRITICAL):
+- Our SaaS supports BOTH Light Mode and Dark Mode (using our app's existing theme tokens/classes). Do NOT hardcode light-only white backgrounds or the purple accent from the reference screenshots.
+- Adapt every card, table, modal, slide-over drawer, tab bar, and risk gauge to automatically follow our app's Light / Dark theme (e.g., bg-white / border-slate-200 in Light mode and glassmorphic bg-white/5 / bg-white/10 / border-white/10 in Dark mode), and replace the purple primary buttons/active tabs with our SaaS orange / .button-custom gradient accent so it matches our Dashboard natively.
+- Wire all views to a clean TypeScript service interface (FraudShieldService) ready for the backend endpoints (POST /v1/fraud/check, GET /v1/fraud/profile/:phone, POST /v1/fraud/decision, /v1/admin/api-keys, /v1/fraud/quota).
+
+=== UI_VERIFICATION_CHANNELS_ADDON_PROMPT.md ===# Add this to the previous Fraud Shield UI prompt
+
+Update the existing Fraud Shield Angular admin design by adding an optional Verification Channels area. Do not redesign the existing pages; preserve the current light SaaS layout, purple accent, rounded cards, compact tabs and responsive behavior.
+
+Add a `Verification Channels` card inside `Provider Integrations` or as a clearly labelled subsection of `Shield Rules`. It must contain exactly three independently configurable channels:
+
+1. Phone OTP / SMS Gateway
+2. WhatsApp Verification
+3. Email Verification
+
+For each channel show:
+
+- channel name and icon
+- Enabled/Disabled toggle
+- provider name
+- masked sender/account or endpoint
+- configured/not configured status
+- used today / daily limit / remaining quota
+- cooldown and maximum attempts
+- Test Connection button
+- Save button
+- last health check
+
+The Store Admin may enable or disable a channel only if Super Admin has allocated/allowed it and the provider credential exists. If credentials are missing, show `Needs configuration` and keep the toggle disabled. Never display API keys, SMTP passwords or WhatsApp secrets.
+
+Add a verification policy row:
+
+- preferred channel: WhatsApp, SMS or Email
+- fallback order
+- require verification for: Review / High Risk / Blocked only
+- enable manual verification fallback
+
+In the Live Check result card, when the decision is `Review` or `Block`, show a compact `Verify Customer` action. Clicking it opens a modal with only the currently enabled channels and their state. The customer-facing action must remain neutral: verify via OTP, WhatsApp or email. Do not expose the fraud score details or raw provider data to the customer.
+
+Add these states to the UI:
+
+- Configured
+- Disabled
+- Paused by Super Admin
+- Quota exhausted
+- Needs configuration
+- Provider unavailable
+- Verification sent
+- Verified
+- Expired
+- Maximum attempts reached
+
+Use mock data only for the visual prototype, but make the component structure ready for real API fields: `channel`, `enabled`, `status`, `provider`, `dailyLimit`, `usedToday`, `remainingToday`, `cooldownSeconds`, `secretConfigured`, `lastHealthCheck` and `allowedBySuperAdmin`.
+

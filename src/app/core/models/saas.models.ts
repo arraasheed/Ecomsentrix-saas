@@ -41,6 +41,8 @@ export type PaymentMethod = 'COD' | 'BKASH' | 'NAGAD' | 'SSLCOMMERZ';
 export type PaymentStatus = 'UNPAID' | 'PARTIAL_ADVANCE' | 'PAID';
 export type PixelEventStatus = 'HELD' | 'PENDING_SEND' | 'SENT' | 'FAILED';
 
+export type ButtonEffectStyle = 'RISING_BUBBLES' | 'SOFT_SPARKLE' | 'SHIMMER_SWEEP' | 'GENTLE_DRIFT';
+
 export interface PlatformSettings {
   id: string;
   brandName: string;
@@ -56,15 +58,30 @@ export interface PlatformSettings {
   platformBnFontFamily?: string;
   platformEnFontUrl?: string;
   platformBnFontUrl?: string;
+  primaryColor?: string;
+  accentColor?: string;
+  menuActiveColor?: string;
+  menuBorderRadiusPx?: number;
+  buttonEffectEnabled?: boolean;
+  buttonEffectStyle?: ButtonEffectStyle;
   manualBkashNumber?: string;
   manualNagadNumber?: string;
   supportWhatsapp?: string;
+  freeTrialEnabled?: boolean;
+  trialPackageId?: string;
+  trialDays?: number;
+  gracePeriodEnabled?: boolean;
+  gracePeriodDays?: number;
   updatedAt?: unknown;
 }
+
+export type PackageButtonColorMode = 'SOLID' | 'GRADIENT';
 
 export interface SubscriptionPackage {
   id: string;
   name: string;
+  nameBn?: string;
+  icon?: string;
   audience?: string;
   monthlyPriceBdt: number;
   yearlyPriceBdt: number;
@@ -74,6 +91,13 @@ export interface SubscriptionPackage {
   featureKeys: string[];
   isPopular?: boolean;
   sortOrder?: number;
+  buttonColorMode?: PackageButtonColorMode;
+  buttonColorStart?: string;
+  buttonColorEnd?: string;
+  buttonBorderColor?: string;
+  buttonBorderRadiusPx?: number;
+  buttonEffectEnabled?: boolean;
+  buttonEffectStyle?: ButtonEffectStyle;
   active: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -172,6 +196,8 @@ export interface Tenant {
   packageName?: string;
   subscriptionStatus: SubscriptionStatus;
   subscriptionDaysLeft?: number;
+  subscriptionExpiresAt?: string;
+  billingCycleMonths?: number;
   grantedFeatures: string[];
   revokedFeatures: string[];
   unlockedThemeIds?: string[];
@@ -230,6 +256,7 @@ export interface Tenant {
     socialLoginFacebookAppId: string;
   };
   policyPages?: TenantPolicyPages;
+  storageSource?: 'FIRESTORE' | 'SERVER';
   active: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -643,8 +670,10 @@ export interface SubscriptionRequest {
   paymentMethod: 'BKASH_MANUAL' | 'NAGAD_MANUAL' | 'BANK_TRANSFER' | 'AUTO_GATEWAY';
   trxId: string;
   senderPhone?: string;
+  billingCycleMonths?: number;
   status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
   reviewNote?: string;
+  storageSource?: 'FIRESTORE' | 'SERVER';
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -776,6 +805,385 @@ export interface FraudCheckResult {
   checkedAt: string;
 }
 
+export type BillingCycleMonths = 1 | 3 | 6 | 12;
+export type PackageThemeKey = 'starter' | 'growth' | 'enterprise';
+
+export interface PackageVisualMeta {
+  icon: string;
+  nameBn: string;
+  themeKey: PackageThemeKey;
+}
+
+export interface CyclePricingSummary {
+  months: BillingCycleMonths;
+  days: number;
+  effectiveMonthlyBdt: number;
+  totalBdt: number;
+  discountPct: number;
+  savingsBdt: number;
+}
+
+export interface SubscriptionLifecycle {
+  phase: 'ACTIVE' | 'TRIAL' | 'GRACE' | 'EXPIRED_LOCKED' | 'SUSPENDED';
+  daysLeft: number;
+  graceDaysLeft: number;
+  expiresAtIso: string | null;
+  graceEndsAtIso: string | null;
+  isLocked: boolean;
+  inGracePeriod: boolean;
+  totalCycleDays: number;
+  progressPct: number;
+}
+
+export function billingCycleDays(months?: number): number {
+  if (months === 12) return 365;
+  if (months === 6) return 180;
+  if (months === 3) return 90;
+  return 30;
+}
+
+export function resolvePackageVisual(
+  pkgOrId: Pick<SubscriptionPackage, 'id' | 'name' | 'nameBn' | 'icon'> | string | null | undefined,
+): PackageVisualMeta {
+  const id = typeof pkgOrId === 'string' ? pkgOrId : pkgOrId?.id || '';
+  const name = typeof pkgOrId === 'string' ? '' : pkgOrId?.name || '';
+  const explicitBn = typeof pkgOrId === 'string' ? '' : (pkgOrId?.nameBn || '').trim();
+  const explicitIcon = typeof pkgOrId === 'string' ? '' : (pkgOrId?.icon || '').trim();
+  const key = `${id} ${name}`.toLowerCase();
+
+  if (key.includes('enterprise') || key.includes('scale') || key.includes('unlimited') || key.includes('vip') || key.includes('diganta')) {
+    return {
+      icon: explicitIcon || 'diamond',
+      nameBn: explicitBn || 'দিগন্ত প্যাক',
+      themeKey: 'enterprise',
+    };
+  }
+  if (key.includes('growth') || key.includes('pro') || key.includes('business') || key.includes('somriddhi')) {
+    return {
+      icon: explicitIcon || 'workspace_premium',
+      nameBn: explicitBn || 'সমৃদ্ধি প্যাক',
+      themeKey: 'growth',
+    };
+  }
+  return {
+    icon: explicitIcon || 'rocket_launch',
+    nameBn: explicitBn || 'নবযাত্রা প্যাক',
+    themeKey: 'starter',
+  };
+}
+
+export interface PackageButtonStyle {
+  mode: PackageButtonColorMode;
+  colorStart: string;
+  colorEnd: string;
+  borderColor: string;
+  borderRadiusPx: number;
+  borderRadiusCss: string;
+  effectEnabled: boolean;
+  effectStyle: ButtonEffectStyle;
+  localEffectAttr: ButtonEffectStyle | 'OFF';
+  backgroundCss: string;
+  borderCss: string;
+}
+
+const VALID_PKG_BUTTON_EFFECTS: readonly ButtonEffectStyle[] = [
+  'RISING_BUBBLES',
+  'SOFT_SPARKLE',
+  'SHIMMER_SWEEP',
+  'GENTLE_DRIFT',
+];
+
+const DEFAULT_PACKAGE_BUTTON_THEMES: Record<
+  PackageThemeKey,
+  {
+    mode: PackageButtonColorMode;
+    colorStart: string;
+    colorEnd: string;
+    borderColor: string;
+    borderRadiusPx: number;
+    effectEnabled: boolean;
+    effectStyle: ButtonEffectStyle;
+  }
+> = {
+  starter: {
+    mode: 'GRADIENT',
+    colorStart: '#032679',
+    colorEnd: '#f37700',
+    borderColor: '#fb923c',
+    borderRadiusPx: 14,
+    effectEnabled: true,
+    effectStyle: 'RISING_BUBBLES',
+  },
+  growth: {
+    mode: 'GRADIENT',
+    colorStart: '#5b21b6',
+    colorEnd: '#d946ef',
+    borderColor: '#c084fc',
+    borderRadiusPx: 14,
+    effectEnabled: true,
+    effectStyle: 'RISING_BUBBLES',
+  },
+  enterprise: {
+    mode: 'GRADIENT',
+    colorStart: '#0c4a6e',
+    colorEnd: '#0d9488',
+    borderColor: '#38bdf8',
+    borderRadiusPx: 14,
+    effectEnabled: true,
+    effectStyle: 'RISING_BUBBLES',
+  },
+};
+
+export function resolvePackageButtonStyle(
+  pkgOrId:
+    | Partial<
+        Pick<
+          SubscriptionPackage,
+          | 'id'
+          | 'name'
+          | 'nameBn'
+          | 'icon'
+          | 'buttonColorMode'
+          | 'buttonColorStart'
+          | 'buttonColorEnd'
+          | 'buttonBorderColor'
+          | 'buttonBorderRadiusPx'
+          | 'buttonEffectEnabled'
+          | 'buttonEffectStyle'
+        >
+      >
+    | string
+    | null
+    | undefined,
+): PackageButtonStyle {
+  const visual = resolvePackageVisual(
+    typeof pkgOrId === 'string'
+      ? pkgOrId
+      : pkgOrId
+        ? { id: pkgOrId.id || '', name: pkgOrId.name || '', nameBn: pkgOrId.nameBn, icon: pkgOrId.icon }
+        : null,
+  );
+  const fallback = DEFAULT_PACKAGE_BUTTON_THEMES[visual.themeKey];
+  const pkg = typeof pkgOrId === 'string' ? null : pkgOrId;
+
+  const mode: PackageButtonColorMode =
+    pkg?.buttonColorMode === 'SOLID' || pkg?.buttonColorMode === 'GRADIENT' ? pkg.buttonColorMode : fallback.mode;
+  const colorStart = (pkg?.buttonColorStart || '').trim() || fallback.colorStart;
+  const colorEnd = (pkg?.buttonColorEnd || '').trim() || fallback.colorEnd;
+  const borderColor = (pkg?.buttonBorderColor || '').trim() || fallback.borderColor;
+  const rawRadius = Number(pkg?.buttonBorderRadiusPx);
+  const borderRadiusPx =
+    Number.isFinite(rawRadius) && rawRadius >= 0
+      ? Math.min(999, Math.round(rawRadius))
+      : fallback.borderRadiusPx;
+  const borderRadiusCss = borderRadiusPx >= 999 ? '9999px' : `${borderRadiusPx}px`;
+  const effectEnabled =
+    typeof pkg?.buttonEffectEnabled === 'boolean' ? pkg.buttonEffectEnabled : fallback.effectEnabled;
+  const effectStyle: ButtonEffectStyle =
+    pkg?.buttonEffectStyle && VALID_PKG_BUTTON_EFFECTS.includes(pkg.buttonEffectStyle)
+      ? pkg.buttonEffectStyle
+      : fallback.effectStyle;
+  const localEffectAttr: ButtonEffectStyle | 'OFF' = effectEnabled ? effectStyle : 'OFF';
+  const backgroundCss =
+    mode === 'SOLID' ? colorStart : `linear-gradient(95deg, ${colorStart} 0%, ${colorEnd} 100%)`;
+
+  return {
+    mode,
+    colorStart,
+    colorEnd,
+    borderColor,
+    borderRadiusPx,
+    borderRadiusCss,
+    effectEnabled,
+    effectStyle,
+    localEffectAttr,
+    backgroundCss,
+    borderCss: `1.5px solid ${borderColor}`,
+  };
+}
+
+export function computeCyclePricing(
+  pkg: Pick<SubscriptionPackage, 'monthlyPriceBdt' | 'yearlyPriceBdt'> | null | undefined,
+  months: BillingCycleMonths,
+): CyclePricingSummary {
+  const monthly = Math.max(0, Number(pkg?.monthlyPriceBdt ?? 0));
+  const yearly = Math.max(0, Number(pkg?.yearlyPriceBdt ?? monthly * 10));
+  const days = billingCycleDays(months);
+  const fullTotal = monthly * months;
+
+  if (months === 12) {
+    const totalBdt = yearly > 0 ? Math.round(yearly) : Math.round(fullTotal * 0.84);
+    const effectiveMonthlyBdt = Math.round(totalBdt / 12);
+    const savingsBdt = Math.max(0, fullTotal - totalBdt);
+    const discountPct = fullTotal > 0 ? Math.round((savingsBdt / fullTotal) * 100) : 0;
+    return { months, days, effectiveMonthlyBdt, totalBdt, discountPct, savingsBdt };
+  }
+
+  const discountPct = months === 6 ? 10 : months === 3 ? 5 : 0;
+  const totalBdt = Math.round(fullTotal * (1 - discountPct / 100));
+  const effectiveMonthlyBdt = Math.round(totalBdt / months);
+  const savingsBdt = Math.max(0, fullTotal - totalBdt);
+  return { months, days, effectiveMonthlyBdt, totalBdt, discountPct, savingsBdt };
+}
+
+function parseUnknownTimestampMs(val: unknown): number | null {
+  if (!val) return null;
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  if (typeof val === 'object') {
+    const obj = val as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  }
+  return null;
+}
+
+export function computeSubscriptionLifecycle(
+  tenant: Pick<
+    Tenant,
+    'subscriptionStatus' | 'subscriptionDaysLeft' | 'subscriptionExpiresAt' | 'billingCycleMonths' | 'active' | 'createdAt' | 'updatedAt'
+  > | null | undefined,
+  settings?: Pick<PlatformSettings, 'gracePeriodEnabled' | 'gracePeriodDays' | 'trialDays'> | null,
+  nowMs = Date.now(),
+): SubscriptionLifecycle {
+  const DAY_MS = 86_400_000;
+  const graceEnabled = settings?.gracePeriodEnabled !== false;
+  const rawGraceDays = Number(settings?.gracePeriodDays ?? 2);
+  const graceDays = graceEnabled && Number.isFinite(rawGraceDays) && rawGraceDays > 0
+    ? Math.min(30, Math.floor(rawGraceDays))
+    : 0;
+
+  if (!tenant) {
+    return {
+      phase: 'EXPIRED_LOCKED',
+      daysLeft: 0,
+      graceDaysLeft: 0,
+      expiresAtIso: null,
+      graceEndsAtIso: null,
+      isLocked: true,
+      inGracePeriod: false,
+      totalCycleDays: 30,
+      progressPct: 0,
+    };
+  }
+
+  const totalCycleDays =
+    tenant.subscriptionStatus === 'TRIAL'
+      ? Math.max(1, Number(settings?.trialDays ?? tenant.subscriptionDaysLeft ?? 14))
+      : billingCycleDays(tenant.billingCycleMonths);
+
+  if (tenant.subscriptionStatus === 'SUSPENDED') {
+    return {
+      phase: 'SUSPENDED',
+      daysLeft: 0,
+      graceDaysLeft: 0,
+      expiresAtIso: tenant.subscriptionExpiresAt ?? null,
+      graceEndsAtIso: null,
+      isLocked: true,
+      inGracePeriod: false,
+      totalCycleDays,
+      progressPct: 0,
+    };
+  }
+
+  // Explicitly EXPIRED or inactive (e.g., pending initial paid signup before approval)
+  if (tenant.subscriptionStatus === 'EXPIRED' || tenant.active === false) {
+    const expMs = parseUnknownTimestampMs(tenant.subscriptionExpiresAt);
+    if (expMs !== null && graceDays > 0) {
+      const graceEndsMs = expMs + graceDays * DAY_MS;
+      if (nowMs >= expMs && nowMs < graceEndsMs && tenant.active !== false) {
+        const graceDaysLeft = Math.max(1, Math.ceil((graceEndsMs - nowMs) / DAY_MS));
+        return {
+          phase: 'GRACE',
+          daysLeft: 0,
+          graceDaysLeft,
+          expiresAtIso: new Date(expMs).toISOString(),
+          graceEndsAtIso: new Date(graceEndsMs).toISOString(),
+          isLocked: false,
+          inGracePeriod: true,
+          totalCycleDays,
+          progressPct: 4,
+        };
+      }
+    }
+    return {
+      phase: 'EXPIRED_LOCKED',
+      daysLeft: 0,
+      graceDaysLeft: 0,
+      expiresAtIso: expMs ? new Date(expMs).toISOString() : null,
+      graceEndsAtIso: expMs && graceDays > 0 ? new Date(expMs + graceDays * DAY_MS).toISOString() : null,
+      isLocked: true,
+      inGracePeriod: false,
+      totalCycleDays,
+      progressPct: 0,
+    };
+  }
+
+  // Derive expiration timestamp: explicit subscriptionExpiresAt first, else fallback to updatedAt/createdAt + subscriptionDaysLeft
+  let expiresMs = parseUnknownTimestampMs(tenant.subscriptionExpiresAt);
+  if (expiresMs === null) {
+    const storedDays = Number(tenant.subscriptionDaysLeft ?? (tenant.subscriptionStatus === 'TRIAL' ? 14 : 30));
+    const anchorMs = parseUnknownTimestampMs(tenant.updatedAt) ?? parseUnknownTimestampMs(tenant.createdAt);
+    if (anchorMs !== null && Number.isFinite(storedDays)) {
+      expiresMs = anchorMs + Math.max(0, storedDays) * DAY_MS;
+    } else if (Number.isFinite(storedDays) && storedDays > 0) {
+      expiresMs = nowMs + storedDays * DAY_MS;
+    } else {
+      expiresMs = nowMs - 1000;
+    }
+  }
+
+  const graceEndsMs = expiresMs + graceDays * DAY_MS;
+  const expiresAtIso = new Date(expiresMs).toISOString();
+  const graceEndsAtIso = graceDays > 0 ? new Date(graceEndsMs).toISOString() : expiresAtIso;
+
+  if (nowMs < expiresMs) {
+    const daysLeft = Math.max(1, Math.ceil((expiresMs - nowMs) / DAY_MS));
+    const progressPct = Math.max(6, Math.min(100, Math.round((daysLeft / Math.max(totalCycleDays, daysLeft)) * 100)));
+    return {
+      phase: tenant.subscriptionStatus === 'TRIAL' ? 'TRIAL' : 'ACTIVE',
+      daysLeft,
+      graceDaysLeft: graceDays,
+      expiresAtIso,
+      graceEndsAtIso,
+      isLocked: false,
+      inGracePeriod: false,
+      totalCycleDays,
+      progressPct,
+    };
+  }
+
+  if (graceDays > 0 && nowMs < graceEndsMs) {
+    const graceDaysLeft = Math.max(1, Math.ceil((graceEndsMs - nowMs) / DAY_MS));
+    return {
+      phase: 'GRACE',
+      daysLeft: 0,
+      graceDaysLeft,
+      expiresAtIso,
+      graceEndsAtIso,
+      isLocked: false,
+      inGracePeriod: true,
+      totalCycleDays,
+      progressPct: 4,
+    };
+  }
+
+  return {
+    phase: 'EXPIRED_LOCKED',
+    daysLeft: 0,
+    graceDaysLeft: 0,
+    expiresAtIso,
+    graceEndsAtIso,
+    isLocked: true,
+    inGracePeriod: false,
+    totalCycleDays,
+    progressPct: 0,
+  };
+}
+
 /**
  * Computes effective feature access per tenant:
  * Effective = (Package Features ∪ Tenant Custom Grants) - Tenant Custom Revokes
@@ -783,8 +1191,9 @@ export interface FraudCheckResult {
 export function resolveEffectiveFeatureKeys(
   tenant: Pick<Tenant, 'packageId' | 'grantedFeatures' | 'revokedFeatures' | 'subscriptionStatus'>,
   pkg: Pick<SubscriptionPackage, 'featureKeys'> | undefined,
+  lifecycleLocked = false,
 ): Set<string> {
-  if (tenant.subscriptionStatus === 'SUSPENDED' || tenant.subscriptionStatus === 'EXPIRED') {
+  if (lifecycleLocked || tenant.subscriptionStatus === 'SUSPENDED' || tenant.subscriptionStatus === 'EXPIRED') {
     return new Set<string>();
   }
   const effective = new Set<string>(pkg?.featureKeys ?? []);
