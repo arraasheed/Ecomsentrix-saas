@@ -271,21 +271,25 @@ export class StorefrontInfoPage {
   private async loadStoreAndContent(slug: string): Promise<void> {
     this.loading.set(true);
     try {
-      const matched = await this.fb.listDocs<Tenant>('tenants', where('slug', '==', slug));
-      const store = matched.find((t) => t.active) ?? matched[0] ?? null;
-      if (store) {
-        this.tenant.set(store);
-        this.fonts.applyStoreFonts(
-          store.storeFontEn || 'Plus Jakarta Sans',
-          store.storeFontBn || 'Hind Siliguri',
-          this.saas.customFonts(),
-        );
-        const postList = await this.fb.listDocs<StoreBlogPost>(
-          `tenants/${store.id}/blogs`,
-          where('status', '==', 'PUBLISHED'),
-        );
-        this.blogs.set(postList);
-        return;
+      try {
+        const matched = await this.fb.listDocs<Tenant>('tenants', where('slug', '==', slug));
+        const store = matched.find((t) => t.active) ?? matched[0] ?? null;
+        if (store) {
+          this.tenant.set(store);
+          this.fonts.applyStoreFonts(
+            store.storeFontEn || 'Plus Jakarta Sans',
+            store.storeFontBn || 'Hind Siliguri',
+            this.saas.customFonts(),
+          );
+          const postList = await this.fb.listDocs<StoreBlogPost>(
+            `tenants/${store.id}/blogs`,
+            where('status', '==', 'PUBLISHED'),
+          );
+          this.blogs.set(postList);
+          return;
+        }
+      } catch {
+        // Fall back to server storefront endpoint when Firestore permissions are unavailable
       }
 
       const resp = await fetch(`/api/v1/storefront/stores/${encodeURIComponent(slug)}`);

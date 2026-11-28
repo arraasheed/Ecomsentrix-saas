@@ -2,7 +2,7 @@ import { DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { where } from 'firebase/firestore';
@@ -10,6 +10,7 @@ import { debounceTime, distinctUntilChanged, firstValueFrom, map } from 'rxjs';
 import { FirebaseService, OperationType } from '../../core/firebase/firebase.service';
 import {
   FraudCheckResult,
+  FraudDecisionType,
   OrderItem,
   PaymentMethod,
   ProductReview,
@@ -1319,25 +1320,125 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
                       />
                     </label>
                     @if (shieldBlockReason(); as shieldMsg) {
-                      <p class="mt-1.5 rounded-lg border border-red-200 bg-red-50 p-2.5 text-[11px] font-medium text-red-700">
-                        {{ shieldMsg }}
-                      </p>
+                      <div class="mt-2 rounded-xl border border-red-200 bg-red-50 p-3 space-y-2">
+                        <p class="text-[11px] font-medium text-red-700">
+                          {{ shieldMsg }}
+                        </p>
+                        @if (blockedWhatsappUrl(); as waUrl) {
+                          <a
+                            [href]="waUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <mat-icon class="!text-[15px] !w-4 !h-4">chat</mat-icon>
+                            <span>{{ isBn() ? 'WhatsApp-এ যোগাযোগ করুন' : 'Contact via WhatsApp' }}</span>
+                          </a>
+                        }
+                      </div>
                     } @else if (codRestrictedDueToRisk()) {
                       <p class="mt-1.5 rounded-lg border border-red-200 bg-red-50 p-2.5 text-[11px] font-medium text-red-700">
                         {{ isBn()
-                          ? 'উচ্চ রিটার্ন ঝুঁকির কারণে এই নম্বরে ক্যাশ অন ডেলিভারি বন্ধ রয়েছে। অনুগ্রহ করে bKash অথবা Nagad নির্বাচন করুন।'
-                          : 'Cash on Delivery is disabled for this number due to high return risk. Please choose bKash or Nagad.' }}
+                          ? 'এই নম্বরে ক্যাশ অন ডেলিভারি সাময়িকভাবে বন্ধ রয়েছে। অনুগ্রহ করে bKash অথবা Nagad নির্বাচন করুন।'
+                          : 'Cash on Delivery is unavailable for this number. Please choose bKash or Nagad.' }}
                       </p>
                     } @else if (liveFraudResult()) {
                       @if (requiresAdvanceDueToRisk()) {
                         <p class="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
                           {{ isBn()
-                            ? 'ক্যাশ অন ডেলিভারি নিশ্চিত করতে শুধুমাত্র ডেলিভারি চার্জ (৳' + deliveryCharge() + ') অগ্রিম প্রয়োজন।'
-                            : 'Advance delivery fee (৳' + deliveryCharge() + ') required for Cash on Delivery verification.' }}
+                            ? 'অর্ডারটি নিশ্চিত করতে শুধুমাত্র ডেলিভারি চার্জ (৳' + deliveryCharge() + ') অগ্রিম প্রযোজ্য হতে পারে।'
+                            : 'Advance delivery fee (৳' + deliveryCharge() + ') may be required to verify Cash on Delivery.' }}
                         </p>
                       }
                     }
                   </div>
+
+                  @if (verifiedChallengeId()) {
+                    <div class="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
+                      <mat-icon class="!text-[16px] !w-4 !h-4 text-emerald-600">verified_user</mat-icon>
+                      <span>{{ isBn() ? 'নিরাপত্তা যাচাই সম্পন্ন হয়েছে। এখন অর্ডার কনফার্ম করুন।' : 'Verification completed. You may confirm your order.' }}</span>
+                    </div>
+                  } @else if (showOtpChallenge()) {
+                    <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2.5">
+                      <div class="flex items-start gap-2">
+                        <mat-icon class="!text-[18px] !w-5 !h-5 text-amber-700 shrink-0 mt-0.5">verified_user</mat-icon>
+                        <div class="space-y-0.5">
+                          <p class="text-[11px] font-semibold text-zinc-900">
+                            {{ isBn() ? 'অর্ডার কনফার্ম করতে দ্রুত ভেরিফিকেশন প্রয়োজন' : 'Quick Verification Required' }}
+                          </p>
+                          <p class="text-[11px] text-zinc-600">
+                            {{ isBn()
+                              ? 'আপনার নম্বরে ৬ সংখ্যার একটি কোড পাঠিয়ে অর্ডারটি নিশ্চিত করুন।'
+                              : 'Send a 6-digit one-time code to confirm your order.' }}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        @for (ch of otpAvailableChannels(); track ch) {
+                          <button
+                            type="button"
+                            (click)="otpSelectedChannel.set(ch)"
+                            class="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium uppercase transition-colors"
+                            [class]="otpSelectedChannel() === ch ? 'border-zinc-950 bg-zinc-950 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'"
+                          >
+                            <mat-icon class="!text-[14px] !w-3.5 !h-3.5">
+                              {{ ch === 'whatsapp' ? 'chat' : ch === 'email' ? 'mail' : 'sms' }}
+                            </mat-icon>
+                            <span>{{ ch }}</span>
+                          </button>
+                        }
+                        <button
+                          type="button"
+                          (click)="sendCheckoutOtp()"
+                          [disabled]="otpSending()"
+                          class="ml-auto inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+                        >
+                          <mat-icon class="!text-[14px] !w-3.5 !h-3.5">send</mat-icon>
+                          <span>
+                            {{ otpSending()
+                              ? (isBn() ? 'পাঠানো হচ্ছে...' : 'Sending...')
+                              : (otpChallengeId()
+                                  ? (isBn() ? 'আবার পাঠান' : 'Resend Code')
+                                  : (isBn() ? 'কোড পাঠান' : 'Send Code')) }}
+                          </span>
+                        </button>
+                      </div>
+
+                      @if (otpStatusMessage(); as statusMsg) {
+                        <p class="text-[11px] font-medium text-emerald-700">{{ statusMsg }}</p>
+                      }
+                      @if (otpErrorMessage(); as errMsg) {
+                        <p class="text-[11px] font-medium text-red-700">{{ errMsg }}</p>
+                      }
+
+                      @if (otpChallengeId()) {
+                        <div class="flex items-center gap-2 pt-0.5">
+                          <input
+                            type="text"
+                            [formControl]="otpCodeControl"
+                            maxlength="6"
+                            inputmode="numeric"
+                            [placeholder]="isBn() ? '৬ সংখ্যার কোড দিন' : '6-digit code'"
+                            class="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 font-mono text-xs tracking-widest text-zinc-950 focus:border-zinc-950 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            (click)="confirmCheckoutOtp()"
+                            [disabled]="otpCodeControl.invalid || otpConfirming() || submittingOrder()"
+                            class="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <mat-icon class="!text-[15px] !w-4 !h-4">check_circle</mat-icon>
+                            <span>
+                              {{ otpConfirming()
+                                ? (isBn() ? 'যাচাই হচ্ছে...' : 'Verifying...')
+                                : (isBn() ? 'যাচাই ও অর্ডার' : 'Verify & Order') }}
+                            </span>
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  }
 
                   <label class="block font-medium text-zinc-700">
                     <span>{{ isBn() ? 'সম্পূর্ণ ঠিকানা (থানা ও জেলাসহ) *' : 'Full Delivery Address *' }}</span>
@@ -1433,15 +1534,18 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
                 <button
                   type="submit"
                   form="drawerCheckoutForm"
-                  [disabled]="checkoutForm.invalid || submittingOrder()"
-                  class="w-full rounded-xl py-3 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                  [disabled]="checkoutForm.invalid || submittingOrder() || !!shieldBlockReason()"
+                  class="w-full inline-flex items-center justify-center gap-2 rounded-xl py-3 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   [style.background-color]="activeAccentColor()"
                 >
-                  @if (submittingOrder()) {
-                    {{ isBn() ? 'অর্ডার প্রসেস হচ্ছে...' : 'Placing Order...' }}
-                  } @else {
-                    {{ isBn() ? 'অর্ডার কনফার্ম করুন' : 'Confirm Order' }} · ৳{{ grandTotal() | number }}
-                  }
+                  <mat-icon class="!text-[16px] !w-4 !h-4">shopping_bag</mat-icon>
+                  <span>
+                    @if (submittingOrder()) {
+                      {{ isBn() ? 'অর্ডার প্রসেস হচ্ছে...' : 'Placing Order...' }}
+                    } @else {
+                      {{ isBn() ? 'অর্ডার কনফার্ম করুন' : 'Confirm Order' }} · ৳{{ grandTotal() | number }}
+                    }
+                  </span>
                 </button>
               </div>
             }
@@ -1485,15 +1589,36 @@ export class StorefrontPage {
   readonly cartOpen = signal(false);
   readonly submittingOrder = signal(false);
   readonly orderConfirmedNumber = signal<string | null>(null);
-  readonly liveFraudResult = signal<FraudCheckResult | null>(null);
+  readonly liveFraudResult = signal<Partial<FraudCheckResult> & {
+    decision?: FraudDecisionType;
+    riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
+    verificationRequired?: boolean;
+    availableChannels?: ('sms' | 'whatsapp' | 'email')[];
+  } | null>(null);
   readonly clientHashes = signal<{ ipHash: string; deviceHash: string | null; phoneHash: string | null } | null>(null);
   readonly shieldBlockReason = signal<string | null>(null);
+  readonly blockedWhatsappOverride = signal<string | null>(null);
+  readonly otpAvailableChannels = signal<('sms' | 'whatsapp' | 'email')[]>([]);
+  readonly otpSelectedChannel = signal<'sms' | 'whatsapp' | 'email'>('sms');
+  readonly otpChallengeId = signal<string | null>(null);
+  readonly verifiedChallengeId = signal<string | null>(null);
+  readonly otpVerifiedPhone = signal<string | null>(null);
+  readonly otpSending = signal(false);
+  readonly otpConfirming = signal(false);
+  readonly otpStatusMessage = signal<string | null>(null);
+  readonly otpErrorMessage = signal<string | null>(null);
+  readonly otpRequiredForSubmit = signal(false);
   readonly checkoutLangOverride = signal<'EN' | 'BN' | null>(null);
   readonly quickViewProduct = signal<StoreProduct | null>(null);
   readonly showReviewForm = signal(false);
   readonly submittingReview = signal(false);
   readonly selectedVariants = signal<Record<string, ProductVariant>>({});
   readonly brokenImgs = signal<Record<string, boolean>>({});
+
+  readonly otpCodeControl = new FormControl('', {
+    nonNullable: true,
+    validators: [Validators.required, Validators.pattern(/^\d{6}$/)],
+  });
 
   readonly checkoutForm = this.formBuilder.nonNullable.group({
     customerName: ['', [Validators.required, Validators.minLength(2)]],
@@ -1608,20 +1733,40 @@ export class StorefrontPage {
     () => Math.max(0, this.cartSubtotal() - this.discountAmount()) + this.deliveryCharge(),
   );
 
+  readonly blockedWhatsappUrl = computed(() => {
+    const raw = (this.blockedWhatsappOverride() || this.tenant()?.chatWidgetConfig?.whatsappNumber || '').trim();
+    const digits = raw.replace(/\D+/g, '');
+    if (!digits) return null;
+    return `https://wa.me/${digits}`;
+  });
+
+  readonly showOtpChallenge = computed(() => {
+    if (this.verifiedChallengeId()) return false;
+    if (this.otpRequiredForSubmit() && this.otpAvailableChannels().length > 0) return true;
+    const fr = this.liveFraudResult();
+    return Boolean(fr?.decision === 'review' && (this.otpAvailableChannels().length > 0));
+  });
+
   readonly requiresAdvanceDueToRisk = computed(() => {
     const t = this.tenant();
     const fr = this.liveFraudResult();
-    if (!t || !fr) return false;
-    const minRate = t.fraudPublicConfig?.minSafeSuccessRate ?? 65;
-    return Boolean(t.paymentMethodsPublic?.advanceDeliveryOnlyOnHighRisk && fr.successRate < minRate);
+    if (!t || !fr || !t.paymentMethodsPublic?.advanceDeliveryOnlyOnHighRisk) return false;
+    if (typeof fr.successRate === 'number') {
+      const minRate = t.fraudPublicConfig?.minSafeSuccessRate ?? 65;
+      return fr.successRate < minRate;
+    }
+    return fr.decision === 'review' || fr.riskLevel === 'HIGH';
   });
 
   readonly codRestrictedDueToRisk = computed(() => {
     const t = this.tenant();
     const fr = this.liveFraudResult();
     if (!t || !fr || !t.fraudPublicConfig?.blockHighRiskCod) return false;
-    const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
-    return fr.successRate < holdBelow;
+    if (typeof fr.successRate === 'number') {
+      const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
+      return fr.successRate < holdBelow;
+    }
+    return fr.decision === 'block' || fr.riskLevel === 'HIGH';
   });
 
   readonly productRatings = computed<Record<string, { avg: number; count: number }>>(() => {
@@ -1663,8 +1808,16 @@ export class StorefrontPage {
       .pipe(debounceTime(500), distinctUntilChanged())
       .subscribe((raw) => {
         const phone = normalizeBdPhone(raw);
+        if (this.otpVerifiedPhone() && this.otpVerifiedPhone() !== phone) {
+          this.resetOtpState();
+        }
         if (phone.length === 11 && phone.startsWith('01')) {
           void this.handleValidPhoneTyped(phone);
+        } else {
+          this.liveFraudResult.set(null);
+          this.shieldBlockReason.set(null);
+          this.blockedWhatsappOverride.set(null);
+          this.resetOtpState();
         }
       });
   }
@@ -1673,33 +1826,37 @@ export class StorefrontPage {
     this.loading.set(true);
     this.serverBackedStore.set(false);
     try {
-      const matched = await this.fb.listDocs<Tenant>(
-        'tenants',
-        where('slug', '==', slug),
-        where('active', '==', true),
-      );
-      const found = matched[0] ?? null;
-      if (found) {
-        this.tenant.set(found);
-        const qp = this.queryParams();
-        this.fonts.applyStoreFonts(
-          qp?.get('pEn') || found.storeFontEn,
-          qp?.get('pBn') || found.storeFontBn,
-          this.saas.customFonts(),
+      try {
+        const matched = await this.fb.listDocs<Tenant>(
+          'tenants',
+          where('slug', '==', slug),
+          where('active', '==', true),
         );
+        const found = matched[0] ?? null;
+        if (found) {
+          this.tenant.set(found);
+          const qp = this.queryParams();
+          this.fonts.applyStoreFonts(
+            qp?.get('pEn') || found.storeFontEn,
+            qp?.get('pBn') || found.storeFontBn,
+            this.saas.customFonts(),
+          );
 
-        const [cats, prods, offs, revs] = await Promise.all([
-          this.fb.listDocs<StoreCategory>(`tenants/${found.id}/categories`, where('active', '==', true)),
-          this.fb.listDocs<StoreProduct>(`tenants/${found.id}/products`, where('status', '==', 'ACTIVE')),
-          this.fb.listDocs<StoreOffer>(`tenants/${found.id}/offers`, where('active', '==', true)),
-          this.fb.listDocs<ProductReview>(`tenants/${found.id}/reviews`, where('status', '==', 'APPROVED')),
-        ]);
-        this.categories.set([...cats].sort((a, b) => a.priority - b.priority));
-        this.products.set(prods);
-        this.activeOffers.set(offs);
-        this.reviews.set(revs);
-        void this.refreshClientFingerprint();
-        return;
+          const [cats, prods, offs, revs] = await Promise.all([
+            this.fb.listDocs<StoreCategory>(`tenants/${found.id}/categories`, where('active', '==', true)),
+            this.fb.listDocs<StoreProduct>(`tenants/${found.id}/products`, where('status', '==', 'ACTIVE')),
+            this.fb.listDocs<StoreOffer>(`tenants/${found.id}/offers`, where('active', '==', true)),
+            this.fb.listDocs<ProductReview>(`tenants/${found.id}/reviews`, where('status', '==', 'APPROVED')),
+          ]);
+          this.categories.set([...cats].sort((a, b) => a.priority - b.priority));
+          this.products.set(prods);
+          this.activeOffers.set(offs);
+          this.reviews.set(revs);
+          void this.refreshClientFingerprint();
+          return;
+        }
+      } catch {
+        // Fall back to server storefront endpoint when Firestore permissions are unavailable
       }
 
       // Fallback: load stores provisioned by server-authenticated Email/Password merchants
@@ -1984,33 +2141,92 @@ export class StorefrontPage {
     }
 
     const fr = this.liveFraudResult();
+    if (fr?.decision === 'block') {
+      return this.isBn()
+        ? 'অনলাইনে এই অর্ডারটি সম্পন্ন করা যাচ্ছে না। অর্ডার করতে অনুগ্রহ করে স্টোর সাপোর্টে (WhatsApp) যোগাযোগ করুন।'
+        : 'Unable to complete this order online. Please contact store support via WhatsApp for assistance.';
+    }
+
     if (t.fraudPublicConfig?.blockHighRiskCod && paymentMethod === 'COD' && fr) {
       const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
-      if (fr.successRate < holdBelow) {
+      const highRiskCod =
+        typeof fr.successRate === 'number'
+          ? fr.successRate < holdBelow
+          : fr.riskLevel === 'HIGH';
+      if (highRiskCod) {
         return this.isBn()
-          ? 'উচ্চ রিটার্ন ঝুঁকির কারণে এই নম্বরে COD বন্ধ রয়েছে। অনুগ্রহ করে bKash বা Nagad সিলেক্ট করুন।'
-          : 'High Return Risk: Cash on Delivery is blocked for this number. Please select bKash or Nagad.';
+          ? 'এই নম্বরে ক্যাশ অন ডেলিভারি সাময়িকভাবে বন্ধ রয়েছে। অনুগ্রহ করে bKash বা Nagad সিলেক্ট করুন।'
+          : 'Cash on Delivery is unavailable for this number. Please select bKash or Nagad.';
       }
     }
 
     return null;
   }
 
+  private resetOtpState(): void {
+    this.otpAvailableChannels.set([]);
+    this.otpChallengeId.set(null);
+    this.verifiedChallengeId.set(null);
+    this.otpVerifiedPhone.set(null);
+    this.otpStatusMessage.set(null);
+    this.otpErrorMessage.set(null);
+    this.otpRequiredForSubmit.set(false);
+    this.otpCodeControl.reset('');
+  }
+
+  private neutralBlockMessage(): string {
+    return this.isBn()
+      ? 'অনলাইনে এই অর্ডারটি সম্পন্ন করা যাচ্ছে না। অর্ডার করতে অনুগ্রহ করে স্টোর সাপোর্টে (WhatsApp) যোগাযোগ করুন।'
+      : 'Unable to complete this order online. Please contact store support via WhatsApp for assistance.';
+  }
+
+  private async evaluateShopperFraudPrecheck(
+    t: Tenant,
+    phone: string,
+    deviceToken: string,
+  ): Promise<Partial<FraudCheckResult> & {
+    decision?: FraudDecisionType;
+    riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
+    verificationRequired?: boolean;
+    availableChannels?: ('sms' | 'whatsapp' | 'email')[];
+  } | null> {
+    try {
+      const res = await firstValueFrom(
+        this.http.post<
+          Partial<FraudCheckResult> & {
+            decision?: FraudDecisionType;
+            riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
+            verificationRequired?: boolean;
+            availableChannels?: ('sms' | 'whatsapp' | 'email')[];
+          }
+        >('/api/v1/storefront/fraud-check', {
+          phone,
+          tenantId: t.id,
+          deviceProviderId: deviceToken || undefined,
+        }),
+      );
+      this.liveFraudResult.set(res);
+      if (res.decision === 'review' && Array.isArray(res.availableChannels) && res.availableChannels.length > 0) {
+        this.otpAvailableChannels.set(res.availableChannels);
+        if (!res.availableChannels.includes(this.otpSelectedChannel())) {
+          this.otpSelectedChannel.set(res.availableChannels[0]);
+        }
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
   private async handleValidPhoneTyped(phone: string): Promise<void> {
     const t = this.tenant();
     if (!t) return;
 
+    this.blockedWhatsappOverride.set(null);
     await this.refreshClientFingerprint(phone);
 
-    if (t.fraudPublicConfig?.autoCheckOnCheckout) {
-      try {
-        const res = await firstValueFrom(
-          this.http.post<FraudCheckResult>('/api/v1/storefront/fraud-check', { phone }),
-        );
-        this.liveFraudResult.set(res);
-      } catch {
-        // Non-blocking fallback
-      }
+    if (t.fraudPublicConfig?.autoCheckOnCheckout !== false) {
+      await this.evaluateShopperFraudPrecheck(t, phone, this.getOrCreateDeviceToken());
     }
 
     const blockReason = this.evaluateShieldBlock(t, phone, this.checkoutForm.getRawValue().paymentMethod);
@@ -2050,6 +2266,103 @@ export class StorefrontPage {
     }
   }
 
+  async sendCheckoutOtp(): Promise<void> {
+    const t = this.tenant();
+    if (!t) return;
+    const phone = normalizeBdPhone(this.checkoutForm.getRawValue().customerPhone);
+    if (phone.length < 10) return;
+
+    this.otpSending.set(true);
+    this.otpErrorMessage.set(null);
+    this.otpStatusMessage.set(null);
+    try {
+      const resp = await fetch('/api/v1/fraud/verify/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: t.id,
+          phone,
+          channel: this.otpSelectedChannel(),
+          purpose: 'checkout_verification',
+        }),
+      });
+      const data = (await resp.json()) as {
+        sent?: boolean;
+        challengeId?: string;
+        channel?: string;
+        status?: string;
+        error?: string;
+        message?: string;
+      };
+      if (!resp.ok || !data.sent || !data.challengeId) {
+        this.otpErrorMessage.set(
+          data.error ||
+            data.message ||
+            (this.isBn() ? 'কোড পাঠানো যায়নি। অন্য মাধ্যম চেষ্টা করুন।' : 'Unable to send code. Please try another channel.'),
+        );
+        return;
+      }
+      this.otpChallengeId.set(data.challengeId);
+      const chLabel = (data.channel || this.otpSelectedChannel()).toUpperCase();
+      this.otpStatusMessage.set(
+        this.isBn()
+          ? `${chLabel} মাধ্যমে ৬ সংখ্যার ভেরিফিকেশন কোড পাঠানো হয়েছে।`
+          : `6-digit verification code sent via ${chLabel}.`,
+      );
+    } catch {
+      this.otpErrorMessage.set(
+        this.isBn() ? 'ভেরিফিকেশন কোড পাঠাতে সমস্যা হয়েছে।' : 'Failed to send verification code.',
+      );
+    } finally {
+      this.otpSending.set(false);
+    }
+  }
+
+  async confirmCheckoutOtp(): Promise<void> {
+    const t = this.tenant();
+    const challengeId = this.otpChallengeId();
+    const code = this.otpCodeControl.value.trim();
+    const phone = normalizeBdPhone(this.checkoutForm.getRawValue().customerPhone);
+    if (!t || !challengeId || this.otpCodeControl.invalid) return;
+
+    this.otpConfirming.set(true);
+    this.otpErrorMessage.set(null);
+    try {
+      const resp = await fetch('/api/v1/fraud/verify/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: t.id,
+          challengeId,
+          code,
+        }),
+      });
+      const data = (await resp.json()) as { verified?: boolean; error?: string; message?: string };
+      if (!resp.ok || !data.verified) {
+        this.otpErrorMessage.set(
+          data.error ||
+            data.message ||
+            (this.isBn() ? 'সঠিক কোড নয়। আবার চেষ্টা করুন।' : 'Invalid or expired code. Please try again.'),
+        );
+        return;
+      }
+      this.verifiedChallengeId.set(challengeId);
+      this.otpVerifiedPhone.set(phone);
+      this.otpRequiredForSubmit.set(false);
+      this.otpStatusMessage.set(
+        this.isBn() ? 'যাচাই সম্পন্ন হয়েছে।' : 'Verification confirmed.',
+      );
+      this.otpConfirming.set(false);
+      await this.submitOrder();
+    } catch {
+      this.otpErrorMessage.set(
+        this.isBn() ? 'কোড যাচাই করা যায়নি।' : 'Unable to verify code.',
+      );
+    } finally {
+      this.otpConfirming.set(false);
+    }
+  }
+
   async submitOrder(): Promise<void> {
     const t = this.tenant();
     if (!t || this.checkoutForm.invalid || this.cart().length === 0) return;
@@ -2064,6 +2377,13 @@ export class StorefrontPage {
       return;
     }
 
+    if (this.otpVerifiedPhone() && this.otpVerifiedPhone() !== phone) {
+      this.resetOtpState();
+    }
+    const activeVerifiedChallengeId =
+      this.otpVerifiedPhone() === phone ? this.verifiedChallengeId() : null;
+    const deviceToken = this.getOrCreateDeviceToken();
+
     this.submittingOrder.set(true);
     try {
       await this.refreshClientFingerprint(phone);
@@ -2071,12 +2391,13 @@ export class StorefrontPage {
       this.shieldBlockReason.set(shieldReason);
       if (shieldReason) {
         this.toast.show(
-          this.isBn() ? 'অর্ডার সুরক্ষিত ব্লক' : 'Order Blocked by Shield',
+          this.isBn() ? 'অর্ডার সম্পন্ন করা যাচ্ছে না' : 'Order Restricted',
           shieldReason,
           'danger',
         );
         return;
       }
+
       const ordId = `ord_${Date.now()}`;
       const ordNum = `${t.invoiceSettings?.prefix || 'ORD'}-${Date.now().toString().slice(-5)}`;
       const items: OrderItem[] = this.cart().map((l) => ({
@@ -2108,7 +2429,7 @@ export class StorefrontPage {
         deliveryZone: v.deliveryZone,
         isRepeatCustomer: false,
         previousOrderCount: 0,
-        fraudSuccessRate: fr?.successRate ?? 100,
+        fraudSuccessRate: typeof fr?.successRate === 'number' ? fr.successRate : 100,
         fraudRiskLevel: fr?.riskLevel ?? 'UNKNOWN',
         items,
         subtotalCostSnapshot: subtotalCost,
@@ -2118,28 +2439,126 @@ export class StorefrontPage {
         grandTotal,
         paymentMethod: v.paymentMethod,
         paymentStatus: this.requiresAdvanceDueToRisk() ? 'PARTIAL_ADVANCE' : 'UNPAID',
-        orderStatus: 'PENDING',
+        orderStatus: 'PENDING' as const,
         isRead: false,
         isPreOrder: false,
         ...(this.appliedOffer() ? { note: `Promo applied: ${this.appliedOffer()!.code} (-৳${discount})` } : {}),
       };
 
+      let confirmedOrdNum = ordNum;
+      let heldForManualReview = false;
+
       if (this.serverBackedStore()) {
         const resp = await fetch(`/api/v1/storefront/stores/${encodeURIComponent(t.slug)}/orders`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ order: orderPayload }),
+          body: JSON.stringify({
+            order: orderPayload,
+            deviceToken,
+            verificationChallengeId: activeVerifiedChallengeId || undefined,
+          }),
         });
-        const data = (await resp.json()) as { error?: string };
+        const data = (await resp.json()) as {
+          error?: string;
+          blocked?: boolean;
+          decision?: FraudDecisionType;
+          whatsappNumber?: string;
+          verificationRequired?: boolean;
+          availableChannels?: ('sms' | 'whatsapp' | 'email')[];
+          order?: { orderNumber?: string };
+          requiresManualReview?: boolean;
+        };
+
+        if (resp.status === 403 && data.blocked) {
+          this.blockedWhatsappOverride.set(data.whatsappNumber || null);
+          const msg = this.neutralBlockMessage();
+          this.shieldBlockReason.set(msg);
+          this.toast.show(
+            this.isBn() ? 'অর্ডার সম্পন্ন করা যাচ্ছে না' : 'Unable to Complete Online',
+            msg,
+            'danger',
+          );
+          return;
+        }
+
+        if (resp.status === 409 && data.verificationRequired) {
+          const channels = Array.isArray(data.availableChannels) ? data.availableChannels : [];
+          this.otpAvailableChannels.set(channels);
+          if (channels.length > 0 && !channels.includes(this.otpSelectedChannel())) {
+            this.otpSelectedChannel.set(channels[0]);
+          }
+          this.otpRequiredForSubmit.set(true);
+          this.toast.show(
+            this.isBn() ? 'ভেরিফিকেশন প্রয়োজন' : 'Verification Required',
+            this.isBn()
+              ? 'অর্ডারটি কনফার্ম করতে মোবাইল নম্বরে ৬ সংখ্যার কোড যাচাই করুন।'
+              : 'Please verify your mobile number with a 6-digit code to place this order.',
+            'warning',
+          );
+          return;
+        }
+
         if (!resp.ok) {
           throw new Error(data.error || 'Unable to place order.');
         }
+
+        confirmedOrdNum = data.order?.orderNumber || ordNum;
+        heldForManualReview = Boolean(data.requiresManualReview);
       } else {
+        const precheck = await this.evaluateShopperFraudPrecheck(t, phone, deviceToken);
+        if (precheck?.decision === 'block') {
+          const msg = this.neutralBlockMessage();
+          this.shieldBlockReason.set(msg);
+          this.toast.show(
+            this.isBn() ? 'অর্ডার সম্পন্ন করা যাচ্ছে না' : 'Unable to Complete Online',
+            msg,
+            'danger',
+          );
+          return;
+        }
+
+        if (precheck?.decision === 'review' && !activeVerifiedChallengeId) {
+          const channels = Array.isArray(precheck.availableChannels) ? precheck.availableChannels : [];
+          if (channels.length > 0) {
+            this.otpAvailableChannels.set(channels);
+            if (!channels.includes(this.otpSelectedChannel())) {
+              this.otpSelectedChannel.set(channels[0]);
+            }
+            this.otpRequiredForSubmit.set(true);
+            this.toast.show(
+              this.isBn() ? 'ভেরিফিকেশন প্রয়োজন' : 'Verification Required',
+              this.isBn()
+                ? 'অর্ডারটি কনফার্ম করতে মোবাইল নম্বরে ৬ সংখ্যার কোড যাচাই করুন।'
+                : 'Please verify your mobile number with a 6-digit code to place this order.',
+              'warning',
+            );
+            return;
+          }
+          // Risky/review order when no verification channel is configured: never silently mark PENDING
+          heldForManualReview = true;
+        }
+
+        const promoNote = this.appliedOffer()
+          ? `Promo applied: ${this.appliedOffer()!.code} (-৳${discount})`
+          : '';
+        const finalNote = heldForManualReview
+          ? [promoNote, 'Held for manual verification (verification channel unavailable).']
+              .filter(Boolean)
+              .join(' · ')
+          : promoNote;
+
         await this.fb.setDocData(
           `tenants/${t.id}/orders`,
           ordId,
           {
             ...orderPayload,
+            fraudRiskLevel: precheck?.riskLevel ?? orderPayload.fraudRiskLevel,
+            fraudSuccessRate:
+              typeof precheck?.successRate === 'number'
+                ? precheck.successRate
+                : orderPayload.fraudSuccessRate,
+            orderStatus: heldForManualReview ? 'HOLD' : 'PENDING',
+            ...(finalNote ? { note: finalNote.slice(0, 300) } : {}),
             createdAt: this.fb.serverTime(),
             updatedAt: this.fb.serverTime(),
           },
@@ -2180,7 +2599,7 @@ export class StorefrontPage {
             ownerUid: t.ownerUid,
             staffUids: t.staffUids ?? [t.ownerUid],
             type: 'NEW_ORDER',
-            title: `New Order ${ordNum}`,
+            title: heldForManualReview ? `Order on Hold ${ordNum}` : `New Order ${ordNum}`,
             body: `${v.customerName.trim()} (${phone}) placed a ৳${grandTotal} order.`,
             isRead: false,
             createdAt: this.fb.serverTime(),
@@ -2193,11 +2612,15 @@ export class StorefrontPage {
         localStorage.setItem(`ecomsentrix_last_order_${t.id}_${phone}`, String(Date.now()));
       }
       this.shieldBlockReason.set(null);
+      this.blockedWhatsappOverride.set(null);
+      this.resetOtpState();
       this.cart.set([]);
-      this.orderConfirmedNumber.set(ordNum);
+      this.orderConfirmedNumber.set(confirmedOrdNum);
       this.toast.show(
         this.isBn() ? 'অর্ডার সফল হয়েছে' : 'Order Placed',
-        `${ordNum}`,
+        heldForManualReview
+          ? `${confirmedOrdNum} (${this.isBn() ? 'রিভিউয়ের জন্য হোল্ড করা হয়েছে' : 'Held for manual confirmation'})`
+          : `${confirmedOrdNum}`,
         'success',
       );
     } catch (err) {

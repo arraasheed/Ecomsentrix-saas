@@ -688,6 +688,7 @@ export interface SupportTicket {
   priority: 'LOW' | 'NORMAL' | 'URGENT';
   status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
   adminReply?: string;
+  storageSource?: 'FIRESTORE' | 'SERVER';
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -754,6 +755,53 @@ export interface FraudBlockRule {
   updatedAt?: unknown;
 }
 
+export type OfficeShiftStatus = 'ON_SHIFT' | 'COMPLETED';
+
+export interface OfficeAttendanceShift {
+  id: string;
+  tenantId: string;
+  ownerUid: string;
+  staffUids?: string[];
+  agentUid: string;
+  agentName: string;
+  agentEmail?: string;
+  agentRole?: TenantRole | 'STAFF';
+  shiftDate: string; // YYYY-MM-DD
+  monthKey: string; // YYYY-MM
+  punchInAtIso: string;
+  punchOutAtIso?: string;
+  workedMinutes: number;
+  hourlyRateBdt: number;
+  calculatedPayBdt: number;
+  status: OfficeShiftStatus;
+  note?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type CustomerFollowUpStatus = 'PENDING' | 'COMPLETED' | 'CONVERTED' | 'CANCELLED';
+
+export interface CustomerFollowUp {
+  id: string;
+  tenantId: string;
+  ownerUid: string;
+  staffUids?: string[];
+  customerName: string;
+  customerPhone: string;
+  productId?: string;
+  productName?: string;
+  variantLabel?: string;
+  estimatedValueBdt?: number;
+  callNote: string;
+  followUpDate: string; // YYYY-MM-DD
+  followUpDays: number;
+  status: CustomerFollowUpStatus;
+  assignedAgentUid?: string;
+  assignedAgentName?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type TutorialCategory =
   | 'GETTING_STARTED'
   | 'ORDERS_COURIER'
@@ -787,6 +835,9 @@ export interface PlatformChangelog {
   updatedAt?: unknown;
 }
 
+export type FraudDecisionType = 'allow' | 'review' | 'block';
+export type FraudDataStatusType = 'verified' | 'cached' | 'unverified' | 'degraded';
+
 export interface FraudCheckResult {
   phone: string;
   successRate: number;
@@ -794,7 +845,17 @@ export interface FraudCheckResult {
   delivered: number;
   cancelled: number;
   riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
-  source: 'LIVE_API' | 'BD_CARRIER_HEURISTIC';
+  source: 'LIVE_API' | 'BD_CARRIER_HEURISTIC' | 'CENTRAL_CACHE' | 'MULTI_SOURCE' | 'UNVERIFIED';
+  riskScore?: number;
+  confidence?: number;
+  decision?: FraudDecisionType;
+  dataStatus?: FraudDataStatusType;
+  categories?: string[];
+  reasons?: string[];
+  verificationRequired?: boolean;
+  availableChannels?: ('sms' | 'whatsapp' | 'email')[];
+  latencyMs?: number;
+  providerStatuses?: Record<string, { status: string; latencyMs: number; message?: string }>;
   couriers: {
     name: string;
     total: number;
@@ -1206,10 +1267,27 @@ export function resolveEffectiveFeatureKeys(
   return effective;
 }
 
+const BENGALI_TO_ASCII_DIGITS: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
 export function normalizeBdPhone(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
+  const mapped = String(raw ?? '').replace(/[০-৯]/g, (ch) => BENGALI_TO_ASCII_DIGITS[ch] ?? ch);
+  const digits = mapped.replace(/\D/g, '');
   if (digits.startsWith('8801') && digits.length === 13) {
     return digits.slice(2);
+  }
+  if (digits.startsWith('008801') && digits.length === 15) {
+    return digits.slice(4);
   }
   return digits;
 }

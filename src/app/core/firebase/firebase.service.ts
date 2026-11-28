@@ -120,13 +120,16 @@ export class FirebaseService {
 
   readonly otpDeliveryMode = signal<'EMAIL' | 'PREVIEW' | 'FIREBASE_LINK'>('PREVIEW');
   readonly pendingPreviewOtp = signal<string | null>(null);
+  readonly firestorePermissionFallback = signal<boolean>(false);
 
-  readonly isFirebaseNativeAuth = computed(() => this.firebaseUser() !== null);
+  readonly isFirebaseNativeAuth = computed(
+    () => this.firebaseUser() !== null && !this.firestorePermissionFallback(),
+  );
   readonly authBearerToken = computed(() => this.serverSession()?.token ?? null);
 
   readonly currentUser = computed<AuthUserView | null>(() => {
     const fbUser = this.firebaseUser();
-    if (fbUser) return fbUser;
+    if (fbUser) return this.serverSession()?.user ?? fbUser;
     return this.serverSession()?.user ?? null;
   });
 
@@ -142,12 +145,15 @@ export class FirebaseService {
       onAuthStateChanged(this.auth, (user) => {
         this.firebaseUser.set(user);
         if (user) {
-          this.serverSession.set(null);
-          this.pendingPreviewOtp.set(null);
+          if (!this.firestorePermissionFallback()) {
+            this.serverSession.set(null);
+            this.pendingPreviewOtp.set(null);
+          }
           initialChecked = true;
           this.authReady.set(true);
           return;
         }
+        this.firestorePermissionFallback.set(false);
         if (!initialChecked) {
           initialChecked = true;
           void this.restoreServerSession().finally(() => {
@@ -207,6 +213,7 @@ export class FirebaseService {
     provider.setCustomParameters({ prompt: 'select_account' });
     try {
       const cred = await signInWithPopup(this.auth, provider);
+      this.firestorePermissionFallback.set(false);
       this.serverSession.set(null);
       this.pendingPreviewOtp.set(null);
       return cred.user;
@@ -217,18 +224,75 @@ export class FirebaseService {
     }
   }
 
+  isPermissionDeniedError(error: unknown): boolean {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return (
+      code === 'permission-denied' ||
+      message.includes('Missing or insufficient permissions') ||
+      message.includes('permission-denied') ||
+      message.includes('PERMISSION_DENIED')
+    );
+  }
+
+  async activateServerBridgeForFirebaseUser(): Promise<AuthUserView | null> {
+    if (!this.isBrowser || !this.auth.currentUser) return this.serverSession()?.user ?? null;
+    const existing = this.serverSession();
+    if (existing && this.firestorePermissionFallback()) {
+      return existing.user;
+    }
+    let idToken = await this.getFirebaseIdToken(false);
+    if (!idToken) {
+      idToken = await this.getFirebaseIdToken(true);
+    }
+    if (!idToken) return null;
+    try {
+      const resp = await fetch('/api/v1/auth/firebase-bridge', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ idToken }),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as ServerAuthResponse;
+      if (!data.token || !data.user) return null;
+      this.serverSession.set({ token: data.token, user: data.user });
+      this.firestorePermissionFallback.set(true);
+      if (data.verification?.previewOtp) {
+        this.otpDeliveryMode.set(data.verification.deliveryMode ?? 'PREVIEW');
+        this.pendingPreviewOtp.set(data.verification.previewOtp);
+      }
+      return data.user;
+    } catch {
+      return null;
+    }
+  }
+
   private isOperationNotAllowed(error: unknown): boolean {
     const code =
       typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
         ? (error as { code: string }).code
         : '';
     const message = error instanceof Error ? error.message : String(error ?? '');
-    return code === 'auth/operation-not-allowed' || message.includes('auth/operation-not-allowed');
+    const fallbackCodes = [
+      'auth/operation-not-allowed',
+      'auth/admin-restricted-operation',
+      'auth/configuration-not-found',
+      'auth/unauthorized-domain',
+    ];
+    return fallbackCodes.some((c) => code === c || message.includes(c));
   }
 
   async signInWithEmail(email: string, password: string, rememberMe = true): Promise<AuthUserView | null> {
     if (!this.isBrowser) return null;
     this.lastAuthError.set(null);
+    this.firestorePermissionFallback.set(false);
     try {
       await setPersistence(
         this.auth,
@@ -276,6 +340,7 @@ export class FirebaseService {
   }): Promise<AuthUserView | null> {
     if (!this.isBrowser) return null;
     this.lastAuthError.set(null);
+    this.firestorePermissionFallback.set(false);
     const displayName = `${params.firstName} ${params.lastName}`.trim();
     try {
       await setPersistence(this.auth, browserLocalPersistence);
@@ -462,6 +527,7 @@ export class FirebaseService {
   async signOut(): Promise<void> {
     if (!this.isBrowser) return;
     const token = this.authBearerToken();
+    this.firestorePermissionFallback.set(false);
     this.serverSession.set(null);
     this.pendingPreviewOtp.set(null);
     this.lastAuthError.set(null);

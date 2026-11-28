@@ -58,6 +58,7 @@ All public and admin surfaces share one cohesive design language (`Plus Jakarta 
 2. **Theme & Font Engine:** `customFonts/{fontId}`, `themeTemplates/{themeId}`, `themeBlocks/{blockId}`.
 3. **Catalog & ERP Hooks:** `tenants/{tenantId}/categories/{categoryId}`, `tenants/{tenantId}/products/{productId}`, `tenants/{tenantId}/stockMovements/{movementId}`.
 4. **Orders, CRM, Fraud & Pixel Outbox:** `tenants/{tenantId}/customers/{customerId}`, `tenants/{tenantId}/orders/{orderId}`, `tenants/{tenantId}/incompleteOrders/{incompleteId}`, `tenants/{tenantId}/pixelIsolateEvents/{eventId}`, `tenants/{tenantId}/notifications/{notificationId}`.
+5. **Standalone Agent Office App:** `tenants/{tenantId}/attendanceShifts/{shiftId}`, `tenants/{tenantId}/followUps/{followUpId}` (strictly isolated from Accounts ERP wallets & financial ledgers).
 
 ---
 

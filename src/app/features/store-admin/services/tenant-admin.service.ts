@@ -14,6 +14,7 @@ import {
   StoreOrder,
   StoreProduct,
   StoreThemeConfig,
+  SupportTicket,
   Tenant,
   TenantMember,
   TenantNotification,
@@ -90,13 +91,20 @@ export class TenantAdminService {
     this.secrets.set(null);
   }
 
+  private shouldUseServerStorage(tenant?: Tenant | null): boolean {
+    return (
+      !this.fb.isFirebaseNativeAuth() ||
+      (tenant ?? this.saas.activeTenant())?.storageSource === 'SERVER'
+    );
+  }
+
   private bindTenantStreams(tenant: Tenant): void {
     this.clearListeners();
     this.boundTenantId = tenant.id;
     const tid = tenant.id;
     const user = this.fb.currentUser();
 
-    if (!this.fb.isFirebaseNativeAuth()) {
+    if (this.shouldUseServerStorage(tenant)) {
       void this.loadServerTenantCatalog(tenant);
       return;
     }
@@ -112,6 +120,17 @@ export class TenantAdminService {
         ? [where('ownerUid', '==', tenant.ownerUid)]
         : [where('staffUids', 'array-contains', user?.uid ?? '__none__')];
 
+    const onStreamError = (err: unknown): void => {
+      this.loading.set(false);
+      if (this.fb.isPermissionDeniedError(err)) {
+        void this.fb.activateServerBridgeForFirebaseUser().then((bridged) => {
+          if (bridged) {
+            void this.loadServerTenantCatalog(tenant);
+          }
+        });
+      }
+    };
+
     this.unsubs.push(
       this.fb.subscribeCollection<StoreOrder>(
         `tenants/${tid}/orders`,
@@ -120,42 +139,49 @@ export class TenantAdminService {
           this.orders.set(items);
           this.loading.set(false);
         },
-        () => this.loading.set(false),
+        onStreamError,
       ),
       this.fb.subscribeCollection<IncompleteOrder>(
         `tenants/${tid}/incompleteOrders`,
         scopeConstraints,
         (items) => this.incompleteOrders.set(items),
+        onStreamError,
       ),
       this.fb.subscribeCollection<StoreProduct>(
         `tenants/${tid}/products`,
         scopeConstraints,
         (items) => this.products.set(items),
+        onStreamError,
       ),
       this.fb.subscribeCollection<StoreCategory>(
         `tenants/${tid}/categories`,
         scopeConstraints,
         (items) => this.categories.set([...items].sort((a, b) => a.priority - b.priority)),
+        onStreamError,
       ),
       this.fb.subscribeCollection<StoreCustomer>(
         `tenants/${tid}/customers`,
         scopeConstraints,
         (items) => this.customers.set(items),
+        onStreamError,
       ),
       this.fb.subscribeCollection<PixelIsolateEvent>(
         `tenants/${tid}/pixelIsolateEvents`,
         scopeConstraints,
         (items) => this.pixelEvents.set(items),
+        onStreamError,
       ),
       this.fb.subscribeCollection<StockMovement>(
         `tenants/${tid}/stockMovements`,
         scopeConstraints,
         (items) => this.stockMovements.set(items),
+        onStreamError,
       ),
       this.fb.subscribeCollection<TenantNotification>(
         `tenants/${tid}/notifications`,
         scopeConstraints,
         (items) => this.notifications.set(items),
+        onStreamError,
       ),
     );
 
@@ -165,12 +191,18 @@ export class TenantAdminService {
           `tenants/${tid}/members`,
           isSuper && !isOwner ? [] : [where('ownerUid', '==', tenant.ownerUid)],
           (items) => this.members.set(items),
+          onStreamError,
         ),
       );
 
-      void this.fb.getDocData<TenantSecrets>(`tenants/${tid}/private`, 'secrets').then((sec) => {
-        this.secrets.set(sec);
-      });
+      void this.fb
+        .getDocData<TenantSecrets>(`tenants/${tid}/private`, 'secrets')
+        .then((sec) => {
+          this.secrets.set(sec);
+        })
+        .catch(() => {
+          this.secrets.set(null);
+        });
     }
   }
 
@@ -179,18 +211,30 @@ export class TenantAdminService {
     try {
       const token = this.fb.authBearerToken();
       if (!token) return;
-      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/catalog`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) return;
-      const data = (await resp.json()) as {
-        categories?: StoreCategory[];
-        products?: StoreProduct[];
-        orders?: StoreOrder[];
-      };
-      this.categories.set([...(data.categories ?? [])].sort((a, b) => a.priority - b.priority));
-      this.products.set(data.products ?? []);
-      this.orders.set(data.orders ?? []);
+      const [catalogResp, secretsResp] = await Promise.all([
+        fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/catalog`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/secrets`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => null),
+      ]);
+      if (catalogResp.ok) {
+        const data = (await catalogResp.json()) as {
+          categories?: StoreCategory[];
+          products?: StoreProduct[];
+          orders?: StoreOrder[];
+        };
+        this.categories.set([...(data.categories ?? [])].sort((a, b) => a.priority - b.priority));
+        this.products.set(data.products ?? []);
+        this.orders.set(data.orders ?? []);
+      }
+      if (secretsResp?.ok) {
+        const secData = (await secretsResp.json()) as { secrets?: TenantSecrets };
+        if (secData.secrets) {
+          this.secrets.set(secData.secrets);
+        }
+      }
     } finally {
       this.loading.set(false);
     }
@@ -204,7 +248,7 @@ export class TenantAdminService {
     const tid = order.tenantId;
     const prev = order.orderStatus;
 
-    if (!this.fb.isFirebaseNativeAuth()) {
+    if (this.shouldUseServerStorage()) {
       const token = this.fb.authBearerToken();
       if (!token) throw new Error('Session expired. Please sign in again.');
       const resp = await fetch(
@@ -387,12 +431,25 @@ export class TenantAdminService {
 
   async runFraudLookup(phoneRaw: string): Promise<FraudCheckResult> {
     const phone = normalizeBdPhone(phoneRaw);
-    return firstValueFrom(
-      this.http.post<FraudCheckResult>('/api/v1/storefront/fraud-check', {
+    const tenant = this.saas.activeTenant();
+    const token = this.fb.authBearerToken() || (await this.fb.getFirebaseIdToken(false));
+    const resp = await fetch('/api/v1/fraud/check', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
         phone,
-        apiKey: this.secrets()?.fraudApiKey || '',
+        ...(tenant?.id ? { tenantId: tenant.id } : {}),
+        ...(this.secrets()?.fraudApiKey ? { apiKey: this.secrets()?.fraudApiKey } : {}),
       }),
-    );
+    });
+    const data = (await resp.json().catch(() => ({}))) as FraudCheckResult & { error?: string };
+    if (!resp.ok) {
+      throw new Error(data.error || 'Unable to run fraud lookup.');
+    }
+    return data;
   }
 
   async saveProduct(data: {
@@ -415,7 +472,7 @@ export class TenantAdminService {
     const id = data.id || `prod_${sanitizeId(data.name)}_${Date.now().toString().slice(-4)}`;
     const slug = sanitizeId(data.name) || id;
 
-    if (!this.fb.isFirebaseNativeAuth()) {
+    if (this.shouldUseServerStorage(tenant)) {
       const token = this.fb.authBearerToken();
       if (!token) throw new Error('Session expired. Please sign in again.');
       const existing = this.products().find((p) => p.id === id);
@@ -509,7 +566,7 @@ export class TenantAdminService {
 
   async quickUpdateStock(product: StoreProduct, nextQty: number): Promise<void> {
     const safeQty = Math.max(0, Math.floor(nextQty));
-    if (!this.fb.isFirebaseNativeAuth()) {
+    if (this.shouldUseServerStorage()) {
       const token = this.fb.authBearerToken();
       if (!token) throw new Error('Session expired. Please sign in again.');
       const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(product.tenantId)}/products`, {
@@ -560,7 +617,7 @@ export class TenantAdminService {
     const slug = sanitizeId(name);
     const id = `cat_${slug}_${Date.now().toString().slice(-3)}`;
 
-    if (!this.fb.isFirebaseNativeAuth()) {
+    if (this.shouldUseServerStorage(tenant)) {
       const token = this.fb.authBearerToken();
       if (!token) throw new Error('Session expired. Please sign in again.');
       const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/categories`, {
@@ -615,7 +672,7 @@ export class TenantAdminService {
     const tenant = this.saas.activeTenant();
     if (!tenant) return;
 
-    if (!this.fb.isFirebaseNativeAuth()) {
+    if (this.shouldUseServerStorage(tenant)) {
       const token = this.fb.authBearerToken();
       if (!token) {
         throw new Error('Session expired. Please sign in again.');
@@ -664,16 +721,22 @@ export class TenantAdminService {
     const user = this.fb.currentUser();
     if (!tenant || !user?.email) return;
 
-    if (!this.fb.isFirebaseNativeAuth()) {
-      const current = this.secrets();
-      this.secrets.set({
-        ...(current ?? {
-          tenantId: tenant.id,
-          ownerUid: tenant.ownerUid,
-          ownerEmail: user.email,
-        }),
-        ...patch,
-      } as TenantSecrets);
+    if (this.shouldUseServerStorage(tenant)) {
+      const token = this.fb.authBearerToken();
+      if (!token) throw new Error('Session expired. Please sign in again.');
+      const resp = await fetch(`/api/v1/merchant/stores/${encodeURIComponent(tenant.id)}/secrets`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ patch }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { secrets?: TenantSecrets; error?: string };
+      if (!resp.ok || !data.secrets) {
+        throw new Error(data.error || 'Failed to save store secrets.');
+      }
+      this.secrets.set(data.secrets);
       return;
     }
 
@@ -822,26 +885,67 @@ export class TenantAdminService {
     const tenant = this.saas.activeTenant();
     const user = this.fb.currentUser();
     if (!tenant || !user) return;
+
+    const postServerTicket = async (): Promise<void> => {
+      const token = this.fb.authBearerToken();
+      if (!token) throw new Error('Session expired. Please sign in again.');
+      const resp = await fetch('/api/v1/merchant/support-tickets', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          tenantId: tenant.id,
+          subject: subject.trim(),
+          message: message.trim(),
+          priority,
+        }),
+      });
+      const data = (await resp.json()) as { ticket?: SupportTicket; error?: string };
+      if (!resp.ok || !data.ticket) {
+        throw new Error(data.error || 'Unable to submit support ticket.');
+      }
+      this.saas.supportTickets.update((list) => [data.ticket!, ...list]);
+      this.toast.show('Ticket submitted', subject, 'success');
+    };
+
+    if (this.shouldUseServerStorage(tenant)) {
+      await postServerTicket();
+      return;
+    }
+
     const id = `tkt_${Date.now()}`;
-    await this.fb.setDocData(
-      'supportTickets',
-      id,
-      {
+    try {
+      await this.fb.setDocData(
+        'supportTickets',
         id,
-        tenantId: tenant.id,
-        tenantName: tenant.name,
-        authorUid: user.uid,
-        subject: subject.trim(),
-        message: message.trim(),
-        priority,
-        status: 'OPEN',
-        adminReply: '',
-        createdAt: this.fb.serverTime(),
-        updatedAt: this.fb.serverTime(),
-      },
-      OperationType.CREATE,
-    );
-    await this.saas.refreshUserContext(user.uid, this.fb.isSuperAdmin());
-    this.toast.show('Ticket submitted', subject, 'success');
+        {
+          id,
+          tenantId: tenant.id,
+          tenantName: tenant.name,
+          authorUid: user.uid,
+          subject: subject.trim(),
+          message: message.trim(),
+          priority,
+          status: 'OPEN',
+          adminReply: '',
+          createdAt: this.fb.serverTime(),
+          updatedAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+      await this.saas.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+      this.toast.show('Ticket submitted', subject, 'success');
+    } catch (err) {
+      if (this.fb.isPermissionDeniedError(err)) {
+        const bridged = await this.fb.activateServerBridgeForFirebaseUser();
+        if (bridged) {
+          await postServerTicket();
+          return;
+        }
+      }
+      throw err;
+    }
   }
 }

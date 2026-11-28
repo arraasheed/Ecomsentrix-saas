@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { AdminI18nService } from '../../../../core/services/admin-i18n.service';
 import { ToastService } from '../../../../core/services/toast.service';
@@ -12,20 +13,23 @@ import {
 
 export interface VerifyCustomerTarget {
   customerName: string;
+  phone: string;
   maskedPhone: string;
   orderId: string;
 }
 
 interface ChannelAttemptState {
   status: VerificationStatus;
+  challengeId?: string;
   attemptsUsed: number;
   cooldownLeftSec: number;
   lastSentLabel: string;
+  errorMsg?: string;
 }
 
 @Component({
   selector: 'app-fraud-shield-verify-modal',
-  imports: [MatIconModule, BtnBubbles],
+  imports: [ReactiveFormsModule, MatIconModule, BtnBubbles],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (target(); as t) {
@@ -75,8 +79,8 @@ interface ChannelAttemptState {
               <p class="text-[11px] leading-relaxed text-slate-600 dark:text-neutral-300">
                 {{
                   i18n.bi(
-                    'Customer receives a neutral order confirmation request via OTP, WhatsApp, or Email. Fraud scores and provider telemetry are never disclosed.',
-                    'কাস্টমার শুধু সাধারণ অর্ডার ভেরিফিকেশন মেসেজ (OTP / WhatsApp / Email) পাবেন। কোনো ফ্রড স্কোর বা কুরিয়ার ডেটা কখনোই প্রকাশ করা হবে না।'
+                    'Customer receives a neutral order confirmation OTP via SMS, WhatsApp, or Email. Fraud scores and provider telemetry are never disclosed.',
+                    'কাস্টমার শুধু সাধারণ অর্ডার ভেরিফিকেশন কোড (OTP / WhatsApp / Email) পাবেন। কোনো ফ্রড স্কোর বা কুরিয়ার ডেটা কখনোই প্রকাশ করা হবে না।'
                   )
                 }}
               </p>
@@ -90,7 +94,7 @@ interface ChannelAttemptState {
                   {{ i18n.bi('No verification channels enabled', 'কোনো ভেরিফিকেশন চ্যানেল চালু নেই') }}
                 </p>
                 <p class="text-[11px] text-slate-600 dark:text-neutral-300">
-                  {{ i18n.bi('Enable SMS, WhatsApp, or Email inside Provider Integrations to send live verification requests.', 'ভেরিফিকেশন পাঠাতে Provider Integrations ট্যাব থেকে অন্তত একটি চ্যানেল চালু করুন।') }}
+                  {{ i18n.bi('Ask Super Admin to configure SMS/WhatsApp/Email provider settings and enable a channel inside Provider Integrations.', 'ভেরিফিকেশন পাঠাতে Super Admin থেকে চ্যানেল কনফিগার করে Provider Integrations থেকে চালু করুন।') }}
                 </p>
               </div>
             } @else {
@@ -121,24 +125,46 @@ interface ChannelAttemptState {
                       </span>
                     </div>
 
+                    @if (st.errorMsg) {
+                      <p class="text-[11px] font-medium text-red-600 dark:text-red-400">{{ st.errorMsg }}</p>
+                    }
+
+                    @if (st.status === 'Verification sent' && st.challengeId && activeConfirmChannel() === ch.channel) {
+                      <form [formGroup]="otpForm" (ngSubmit)="confirmCode(ch)" class="flex items-center gap-2 pt-1">
+                        <input
+                          formControlName="code"
+                          maxlength="6"
+                          placeholder="Enter 6-digit OTP"
+                          class="flex-1 rounded-lg border border-slate-300 dark:border-white/20 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-mono text-xs font-bold tracking-widest text-slate-950 dark:text-white"
+                        />
+                        <button
+                          type="submit"
+                          [disabled]="otpForm.invalid || busyChannel() === ch.channel"
+                          class="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
+                        >
+                          {{ busyChannel() === ch.channel ? 'Checking...' : 'Verify OTP' }}
+                        </button>
+                      </form>
+                    }
+
                     <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-white/10">
                       <span class="font-mono text-[10.5px] text-slate-500 dark:text-neutral-400 tabular-nums">
                         Attempts: {{ st.attemptsUsed }}/{{ ch.maxAttempts }} · Cooldown: {{ ch.cooldownSeconds }}s · Quota left: {{ ch.remainingToday }}
                       </span>
 
                       <div class="flex items-center gap-1.5">
-                        @if (st.status === 'Verification sent') {
+                        @if (st.status === 'Verification sent' && st.challengeId && activeConfirmChannel() !== ch.channel) {
                           <button
                             type="button"
-                            (click)="markVerified(ch)"
-                            class="rounded-lg border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors"
+                            (click)="activeConfirmChannel.set(ch.channel)"
+                            class="rounded-lg border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
                           >
-                            {{ i18n.bi('Confirm Verified', 'ভেরিফাইড নিশ্চিত') }}
+                            {{ i18n.bi('Enter Code', 'কোড লিখুন') }}
                           </button>
                         }
                         <button
                           type="button"
-                          [disabled]="st.status === 'Quota exhausted' || st.status === 'Maximum attempts reached' || st.status === 'Verified'"
+                          [disabled]="busyChannel() === ch.channel || st.status === 'Quota exhausted' || st.status === 'Maximum attempts reached' || st.status === 'Verified'"
                           (click)="sendVerification(ch)"
                           class="custom-curved-btn gradient-brand min-h-[30px] px-3 py-1 text-[11px] disabled:opacity-45"
                         >
@@ -147,11 +173,13 @@ interface ChannelAttemptState {
                             <mat-icon class="!text-[14px] !w-3.5 !h-3.5">send</mat-icon>
                             <span>
                               {{
-                                st.status === 'Verification sent'
-                                  ? i18n.bi('Resend', 'পুনরায় পাঠান')
-                                  : st.status === 'Verified'
-                                    ? i18n.bi('Verified', 'ভেরিফাইড')
-                                    : i18n.bi('Send Request', 'ভেরিফিকেশন পাঠান')
+                                busyChannel() === ch.channel
+                                  ? i18n.bi('Sending...', 'পাঠানো হচ্ছে...')
+                                  : st.status === 'Verification sent'
+                                    ? i18n.bi('Resend', 'পুনরায় পাঠান')
+                                    : st.status === 'Verified'
+                                      ? i18n.bi('Verified', 'ভেরিফাইড')
+                                      : i18n.bi('Send OTP', 'OTP পাঠান')
                               }}
                             </span>
                           </span>
@@ -173,7 +201,7 @@ interface ChannelAttemptState {
                 (click)="closed.emit()"
                 class="rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-4 py-2 font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-50 dark:hover:bg-white/10 transition-colors"
               >
-                {{ i18n.bi('Done', 'সম্পন্ন') }}
+                {{ i18n.bi('Close', 'বন্ধ করুন') }}
               </button>
             </div>
           </div>
@@ -186,18 +214,27 @@ export class FraudShieldVerifyModal {
   readonly shield = inject(FraudShieldService);
   readonly i18n = inject(AdminI18nService);
   private readonly toast = inject(ToastService);
+  private readonly fb = inject(FormBuilder);
 
   readonly target = input<VerifyCustomerTarget | null>(null);
   readonly closed = output<void>();
 
   readonly enabledChannels = computed(() => this.shield.enabledVerificationChannels());
   private readonly channelStates = signal<Record<string, ChannelAttemptState>>({});
+  readonly busyChannel = signal<VerificationChannelType | null>(null);
+  readonly activeConfirmChannel = signal<VerificationChannelType | null>(null);
+
+  readonly otpForm = this.fb.nonNullable.group({
+    code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
+  });
 
   constructor() {
     effect(() => {
       const t = this.target();
       if (t) {
         this.channelStates.set({});
+        this.activeConfirmChannel.set(null);
+        this.otpForm.reset({ code: '' });
       }
     });
   }
@@ -231,38 +268,85 @@ export class FraudShieldVerifyModal {
     }
   }
 
-  sendVerification(ch: VerificationChannelConfig): void {
+  async sendVerification(ch: VerificationChannelConfig): Promise<void> {
+    const t = this.target();
+    if (!t || this.busyChannel()) return;
     const prev = this.stateFor(ch);
-    if (ch.remainingToday <= 0) {
-      this.setChannelState(ch.channel, { ...prev, status: 'Quota exhausted' });
-      return;
+    this.busyChannel.set(ch.channel);
+    try {
+      const res = await this.shield.sendVerificationOtp({
+        phone: t.phone,
+        channel: ch.channel,
+        orderRef: t.orderId,
+      });
+      if (!res.sent) {
+        const nextStatus = (res.status as VerificationStatus) || 'Provider unavailable';
+        this.setChannelState(ch.channel, {
+          ...prev,
+          status: nextStatus,
+          errorMsg: res.message,
+        });
+        this.toast.show('Unable to send verification', res.message, 'warning');
+        return;
+      }
+      this.setChannelState(ch.channel, {
+        status: 'Verification sent',
+        challengeId: res.challengeId,
+        attemptsUsed: prev.attemptsUsed + 1,
+        cooldownLeftSec: res.cooldownSeconds ?? ch.cooldownSeconds,
+        lastSentLabel: 'Just now',
+        errorMsg: undefined,
+      });
+      this.activeConfirmChannel.set(ch.channel);
+      this.otpForm.reset({ code: '' });
+      this.toast.show('Verification sent', res.message, 'success');
+    } catch (err) {
+      this.toast.show(
+        'Send failed',
+        err instanceof Error ? err.message : 'Unable to send OTP.',
+        'danger',
+      );
+    } finally {
+      this.busyChannel.set(null);
     }
-    const nextAttempts = prev.attemptsUsed + 1;
-    const reachedMax = nextAttempts > ch.maxAttempts;
-    if (reachedMax) {
-      this.setChannelState(ch.channel, { ...prev, status: 'Maximum attempts reached' });
-      this.toast.show('Maximum attempts reached', `${ch.displayName} reached its limit (${ch.maxAttempts}).`, 'warning');
-      return;
-    }
-
-    this.shield.incrementChannelUsage(ch.channel);
-    this.setChannelState(ch.channel, {
-      status: 'Verification sent',
-      attemptsUsed: nextAttempts,
-      cooldownLeftSec: ch.cooldownSeconds,
-      lastSentLabel: 'Just now',
-    });
-    this.toast.show(
-      'Verification sent',
-      `Neutral confirmation sent via ${ch.displayName} (${nextAttempts}/${ch.maxAttempts}).`,
-      'success',
-    );
   }
 
-  markVerified(ch: VerificationChannelConfig): void {
-    const prev = this.stateFor(ch);
-    this.setChannelState(ch.channel, { ...prev, status: 'Verified' });
-    this.toast.show('Customer verified', `Confirmed via ${ch.displayName}.`, 'success');
+  async confirmCode(ch: VerificationChannelConfig): Promise<void> {
+    const st = this.stateFor(ch);
+    if (!st.challengeId || this.otpForm.invalid || this.busyChannel()) return;
+    this.busyChannel.set(ch.channel);
+    try {
+      const code = this.otpForm.getRawValue().code;
+      const res = await this.shield.confirmVerificationOtp({
+        challengeId: st.challengeId,
+        code,
+      });
+      if (res.verified) {
+        this.setChannelState(ch.channel, {
+          ...st,
+          status: 'Verified',
+          errorMsg: undefined,
+        });
+        this.activeConfirmChannel.set(null);
+        this.toast.show('Customer verified', res.message, 'success');
+      } else {
+        const nextStatus = (res.status as VerificationStatus) || st.status;
+        this.setChannelState(ch.channel, {
+          ...st,
+          status: nextStatus,
+          errorMsg: res.message,
+        });
+        this.toast.show('Verification failed', res.message, 'warning');
+      }
+    } catch (err) {
+      this.toast.show(
+        'Verification failed',
+        err instanceof Error ? err.message : 'Invalid code.',
+        'danger',
+      );
+    } finally {
+      this.busyChannel.set(null);
+    }
   }
 
   private setChannelState(channel: VerificationChannelType, next: ChannelAttemptState): void {

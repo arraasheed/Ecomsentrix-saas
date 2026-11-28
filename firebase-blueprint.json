@@ -788,6 +788,59 @@
       },
       "required": ["id", "version", "releaseDate", "title", "highlights", "category", "active", "updatedAt"]
     },
+    "OfficeAttendanceShift": {
+      "title": "Agent Office Attendance Shift",
+      "description": "Standalone agent shift punch-in/punch-out and working-hour salary ledger entry isolated from Accounts ERP.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "agentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "agentEmail": { "type": "string", "maxLength": 160 },
+        "agentRole": { "type": "string", "enum": ["OWNER", "MANAGER", "ORDER_HANDLER", "ACCOUNTANT", "STAFF"] },
+        "shiftDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "punchInAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "punchOutAtIso": { "type": "string", "maxLength": 40 },
+        "workedMinutes": { "type": "number" },
+        "hourlyRateBdt": { "type": "number" },
+        "calculatedPayBdt": { "type": "number" },
+        "status": { "type": "string", "enum": ["ON_SHIFT", "COMPLETED"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "agentUid", "agentName", "shiftDate", "monthKey", "punchInAtIso", "workedMinutes", "hourlyRateBdt", "calculatedPayBdt", "status", "createdAt", "updatedAt"]
+    },
+    "CustomerFollowUp": {
+      "title": "Customer 5-Day Call-Back & Follow-Up",
+      "description": "Telesales future customer follow-up reminder and call note scheduled automatically after 5 days.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "variantLabel": { "type": "string", "maxLength": 80 },
+        "estimatedValueBdt": { "type": "number" },
+        "callNote": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "followUpDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "followUpDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "COMPLETED", "CONVERTED", "CANCELLED"] },
+        "assignedAgentUid": { "type": "string", "maxLength": 128 },
+        "assignedAgentName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "customerName", "customerPhone", "callNote", "followUpDate", "followUpDays", "status", "createdAt", "updatedAt"]
+    },
     "ConnectionCheck": {
       "title": "Firestore Startup Connection Check",
       "description": "Used by testConnection() on startup.",
@@ -914,6 +967,14 @@
     "/tenants/{tenantId}/fraudBlocks/{blockId}": {
       "schema": { "$ref": "#/entities/FraudBlockRule" },
       "description": "PII-isolated blocked phone numbers, IPs, and device fingerprints."
+    },
+    "/tenants/{tenantId}/attendanceShifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/OfficeAttendanceShift" },
+      "description": "Standalone agent office shift punch-in/punch-out records and monthly salary ledger."
+    },
+    "/tenants/{tenantId}/followUps/{followUpId}": {
+      "schema": { "$ref": "#/entities/CustomerFollowUp" },
+      "description": "5-day telesales customer follow-up reminders and call notes."
     },
     "/tenants/{tenantId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/TenantNotification" },

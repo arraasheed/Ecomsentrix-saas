@@ -413,47 +413,26 @@ import {
                     </div>
                   </div>
 
-                  <!-- Cooldown & Max Attempts Inline Inputs -->
-                  <div class="grid grid-cols-2 gap-2 pt-0.5">
-                    <label class="block">
-                      <span class="block text-[10px] font-medium text-slate-500 dark:text-neutral-400 mb-0.5">Cooldown (sec)</span>
-                      <input
-                        type="number"
-                        min="15"
-                        max="600"
-                        [value]="ch.cooldownSeconds"
-                        (change)="onEditChannelNum(ch.channel, 'cooldownSeconds', $any($event.target).value)"
-                        class="w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-slate-900 dark:text-white tabular-nums"
-                      />
-                    </label>
-                    <label class="block">
-                      <span class="block text-[10px] font-medium text-slate-500 dark:text-neutral-400 mb-0.5">Max Attempts</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="10"
-                        [value]="ch.maxAttempts"
-                        (change)="onEditChannelNum(ch.channel, 'maxAttempts', $any($event.target).value)"
-                        class="w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-slate-900 dark:text-white tabular-nums"
-                      />
-                    </label>
+                  <!-- Cooldown & Max Attempts (Super Admin Configured) -->
+                  <div class="grid grid-cols-2 gap-2 pt-0.5 text-[11px] font-mono tabular-nums">
+                    <div class="rounded-lg border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1.5">
+                      <span class="block text-[10px] text-slate-500 dark:text-neutral-400">Cooldown</span>
+                      <span class="font-bold text-slate-900 dark:text-white">{{ ch.cooldownSeconds }}s</span>
+                    </div>
+                    <div class="rounded-lg border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1.5">
+                      <span class="block text-[10px] text-slate-500 dark:text-neutral-400">Max Attempts</span>
+                      <span class="font-bold text-slate-900 dark:text-white">{{ ch.maxAttempts }}</span>
+                    </div>
                   </div>
 
-                  <!-- Channel Actions: Test Connection + Save -->
+                  <!-- Channel Actions -->
                   <div class="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70 dark:border-white/10">
                     <button
                       type="button"
                       (click)="onTestChannel(ch)"
                       class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] transition-colors"
                     >
-                      Test Connection
-                    </button>
-                    <button
-                      type="button"
-                      (click)="onSaveChannel(ch)"
-                      class="rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90 transition-opacity"
-                    >
-                      Save
+                      Check Status
                     </button>
                   </div>
                 </div>
@@ -570,18 +549,22 @@ export class FraudShieldProvidersTab {
     }
   }
 
-  runGlobalTest(): void {
-    this.shield.testAllProviders();
+  async runGlobalTest(): Promise<void> {
+    await this.shield.testAllProviders();
     this.toast.show(
-      this.i18n.bi('Provider health check complete', 'প্রোভাইডার কানেকশন চেক সম্পন্ন'),
-      `${this.providerStats().configured} configured providers responded normally.`,
+      this.i18n.bi('Provider status synced', 'প্রোভাইডার স্ট্যাটাস আপডেট হয়েছে'),
+      `${this.providerStats().configured} configured providers synced from server.`,
       'success',
     );
   }
 
   pingProvider(prov: RiskDataProvider): void {
     if (prov.status === 'Configured') {
-      this.toast.show(`${prov.name} healthy`, `Responded in ${prov.latencyMs ?? 210} ms`, 'success');
+      this.toast.show(
+        `${prov.name} ready`,
+        prov.latencyMs ? `Last latency: ${prov.latencyMs} ms` : 'Provider active',
+        'success',
+      );
     } else {
       this.toast.show(`${prov.name}: ${prov.status}`, 'Check provider allocation or credentials.', 'warning');
     }
@@ -602,8 +585,8 @@ export class FraudShieldProvidersTab {
     this.toast.show('Provider added', `${v.name.trim()} added (Needs configuration).`, 'success');
   }
 
-  onToggleChannel(ch: VerificationChannelConfig): void {
-    const res = this.shield.toggleVerificationChannel(ch.channel);
+  async onToggleChannel(ch: VerificationChannelConfig): Promise<void> {
+    const res = await this.shield.toggleVerificationChannel(ch.channel);
     if (!res.ok) {
       this.toast.show('Cannot toggle channel', res.reason || 'Unavailable', 'warning');
       return;
@@ -630,8 +613,8 @@ export class FraudShieldProvidersTab {
   onTestChannel(ch: VerificationChannelConfig): void {
     const status = this.shield.testVerificationChannel(ch.channel);
     this.toast.show(
-      `${ch.displayName} Test`,
-      `Health status: ${status}`,
+      `${ch.displayName} Status`,
+      `Current status: ${status}`,
       status === 'Configured' ? 'success' : 'warning',
     );
   }
@@ -642,7 +625,7 @@ export class FraudShieldProvidersTab {
       cooldownSeconds: draft?.cooldownSeconds ?? ch.cooldownSeconds,
       maxAttempts: draft?.maxAttempts ?? ch.maxAttempts,
     });
-    this.toast.show(`${ch.displayName} saved`, 'Channel cooldown and attempt limits updated.', 'success');
+    this.toast.show(`${ch.displayName} updated`, 'Saved locally.', 'success');
   }
 
   savePolicy(): void {

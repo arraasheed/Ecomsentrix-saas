@@ -323,8 +323,13 @@ export class TenantContentService {
     const tenant = this.saas.activeTenant();
     if (!tenant) throw new Error('Select a store first.');
 
+    const fromBlockRules = this.fraudBlocks().filter((r) => r.active).map((r) => r.valueHash);
     const activeHashes = Array.from(
-      new Set(this.fraudBlocks().filter((r) => r.active).map((r) => r.valueHash)),
+      new Set(
+        fromBlockRules.length > 0
+          ? fromBlockRules
+          : (tenant.fraudPublicConfig?.blockedHashes ?? []),
+      ),
     ).slice(0, 100);
 
     await this.tenantAdmin.updateTenantSettings({

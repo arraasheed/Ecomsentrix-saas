@@ -333,10 +333,9 @@ export const routes: Routes = [
       },
       {
         path: 'staff/office-management',
-        data: { section: 'staff-office' },
         loadComponent: () =>
-          import('./features/store-admin/pages/admin-setting-detail.page').then(
-            (m) => m.AdminSettingDetailPage,
+          import('./features/store-admin/pages/admin-office-management.page').then(
+            (m) => m.AdminOfficeManagementPage,
           ),
       },
       {

@@ -9,6 +9,7 @@ import {
   CustomerVerificationItem,
   FraudCustomerProfile,
   FraudDecisionAction,
+  FraudShieldService,
   VerificationChannelType,
 } from '../../services/fraud-shield.service';
 
@@ -532,6 +533,7 @@ type DrawerTab = 'overview' | 'signals' | 'orders' | 'verification' | 'activity'
 })
 export class FraudShieldCustomerDrawer {
   readonly i18n = inject(AdminI18nService);
+  private readonly shield = inject(FraudShieldService);
   private readonly toast = inject(ToastService);
   private readonly fb = inject(FormBuilder);
 
@@ -553,7 +555,7 @@ export class FraudShieldCustomerDrawer {
     return [
       { id: 'overview', label: 'Overview', icon: 'dashboard' },
       { id: 'signals', label: `Risk Signals (${p?.signals.length ?? 0})`, icon: 'layers' },
-      { id: 'orders', label: `Orders (${p?.orderSummary.totalOrders ?? 0})`, icon: 'shopping_bag' },
+      { id: 'orders', label: `Orders (${p?.orders.length ?? 0})`, icon: 'shopping_bag' },
       { id: 'verification', label: 'Verification', icon: 'verified_user' },
       { id: 'activity', label: 'Activity Log', icon: 'history' },
     ];
@@ -580,14 +582,33 @@ export class FraudShieldCustomerDrawer {
     }
   }
 
-  triggerChannelSend(channel: VerificationChannelType): void {
-    const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-    this.localVerifications.update((list) =>
-      list.map((v) =>
-        v.channel === channel ? { ...v, status: 'Verification sent', timestampLabel: `Today, ${nowTime}` } : v,
-      ),
-    );
-    this.toast.show('Verification dispatched', `Neutral verification request sent via ${channel}.`, 'success');
+  async triggerChannelSend(channel: VerificationChannelType): Promise<void> {
+    const p = this.profile();
+    if (!p) return;
+    try {
+      const res = await this.shield.sendVerificationOtp({
+        phone: p.phone,
+        channel,
+        orderRef: p.orderId,
+      });
+      if (!res.sent) {
+        this.toast.show('Verification unavailable', res.message, 'warning');
+        return;
+      }
+      const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      this.localVerifications.update((list) =>
+        list.map((v) =>
+          v.channel === channel ? { ...v, status: 'Verification sent', timestampLabel: `Today, ${nowTime}` } : v,
+        ),
+      );
+      this.toast.show('Verification dispatched', res.message, 'success');
+    } catch (err) {
+      this.toast.show(
+        'Send failed',
+        err instanceof Error ? err.message : 'Unable to send OTP.',
+        'danger',
+      );
+    }
   }
 
   submitDecision(): void {

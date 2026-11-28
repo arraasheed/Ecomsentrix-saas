@@ -1,0 +1,1007 @@
+﻿=== PROMPT FOR GOOGLE AI STUDIO (STEP 2: BACKEND ENGINE & CHECKOUT INTEGRATION) ===
+
+Now implement the server-side Fraud Checker API and connect it to our newly built Fraud Shield UI and Storefront Checkout, strictly following INSTRUCTIONS.md, FINGERPRINT_NETWORK_CHECKLIST.md, and the 5 core engine files included below:
+1. Keep all courier API keys, scraping, and OTP hashes strictly server-side.
+2. Implement POST /v1/fraud/check, GET /v1/fraud/profile/:phone, GET /v1/fraud/checks/:phone, POST /v1/fraud/decision, GET /v1/fraud/quota, and the Super Admin key-pool/quota endpoints (/v1/admin/api-keys, /v1/admin/tenants/:tenantId/quota).
+3. Connect our Storefront Checkout to perform a final server-side fraud check before order confirmation: if block, stop submission and show the neutral support/WhatsApp modal; if review, trigger the enabled verification channel (SMS / WhatsApp / Email OTP) without exposing raw courier data to the shopper.
+
+
+========================================
+FILE: INSTRUCTIONS.md
+========================================
+# Fraud Checker API â€” Google AI Studio Implementation Instructions
+
+## Goal
+Integrate the exported Node.js fraud-checking engine into the Angular/Next.js system without copying the existing UI. Keep all scraping and API keys server-side.
+
+## Source files
+- `src/fraudChecker.js`: current provider collection flow.
+- `src/courierApiManager.js`: atomic multi-key rotation and quota claim logic.
+- `src/db.js`: SQLite schema/helper including central customer, verification and API-key allocation tables.
+- `src/riskSignals.js`: category routing and normalized signal record contract; use it as the adapter boundary for approved device/fraud signal providers.
+- `src/verificationChannels.js`: SMS, WhatsApp and email verification policy/configuration helpers.
+- `FINGERPRINT_NETWORK_CHECKLIST.md`: researched device/fingerprint/shared-network/privacy requirements.
+
+## Required implementation
+Create a standalone Node.js service with these endpoints:
+
+- `POST /v1/fraud/check` â€” body `{ phone, tenantId?, orderRef? }`
+- `GET /v1/fraud/profile/:phone`
+- `GET /v1/fraud/checks/:phone`
+- `POST /v1/fraud/decision`
+- Admin-only source/key and check-history endpoints.
+
+The Angular checkout must call only the public fraud endpoint. Never expose BD Courier keys or scraper credentials to the browser.
+
+## Mandatory behaviour
+1. Normalize Bangladeshi numbers (`017...`, `88017...`, `+88017...`, spaces and Bengali digits) to one canonical form.
+2. Check the central database/Redis cache first. A fresh profile must return within approximately 2 seconds.
+3. On cache miss, run the four providers in parallel with a hard total deadline of 5 seconds.
+4. Use `Promise.allSettled`, but preserve provider status separately: `success`, `empty`, `timeout`, `blocked`, `schema_changed`, or `error`.
+5. Do not treat all provider failures as a clean customer.
+6. Add per-phone single-flight locking so concurrent requests share one lookup.
+7. Add per-provider timeout, circuit breaker, rate limit and structured logging.
+8. Normalize courier aliases before merging. Do not simply select the row with the maximum order count. Preserve source rows and calculate a weighted consolidated result.
+9. Return separate `riskScore`, `confidence`, `decision` (`allow`, `review`, `block`) and `dataStatus` (`verified`, `cached`, `unverified`, `degraded`).
+10. Store every check for the central Super Admin database, while enforcing tenant/store access rules.
+11. The checkout must perform a final server-side decision before accepting the order. Do not trust an Angular-only decision.
+12. If the decision is `block`, the Angular app should stop submission and show the existing support/WhatsApp modal. Keep the message neutral; do not expose raw courier details to the customer.
+13. Collect device/IP/email/phone signals only through a documented, privacy-compliant first-party or approved provider integration. Store provider IDs/hashes and category metadata, not an improvised permanent fingerprint.
+14. Route detections into `phone_risk`, `ip_risk`, `device_risk`, `vpn_proxy_risk`, `email_risk`, `shared_network_risk`, `bot_automation_risk`, `courier_history_risk` and `privacy_context`. The existing IP/phone/device block, automatic shield rules and high-risk order features should consume these categories.
+15. Do not auto-block on VPN, incognito, privacy browser, shared IP or one weak device signal alone. Require multiple independent signals or strong courier evidence; otherwise return `review`/OTP/WhatsApp verification.
+16. A normal browser fingerprint cannot guarantee that the same physical device is recognized across Chrome, Firefox and Safari. Treat cross-browser linking as probabilistic with confidence and source metadata.
+17. For shared fraud-network detection, store tenant-scoped hashed signal edges and expose raw cross-store relationships only to Super Admin/auditor roles. Never reveal another store's customer data to a store admin.
+18. If the device/fraud provider times out or is unavailable, return `unverified`/`review`, never `safe` merely because a signal was unavailable.
+19. Verification channels are optional and independently configurable per tenant: `sms` (bulk SMS gateway), `whatsapp` (approved WhatsApp provider/API), and `email` (SMTP/email provider). A Store Admin may enable a channel only when Super Admin has allowed it and the provider credential is configured; otherwise it must remain disabled/misconfigured.
+20. Provide a Super Admin management API for channel provider, sender, endpoint, secret reference, template, daily limit, cooldown, status and tenant allocation. Store Admin sees only masked configuration and can toggle an allowed channel; never return secrets.
+21. Verification workflow: high-risk/review result â†’ choose an enabled channel â†’ create a short-lived one-time challenge â†’ send through the selected provider â†’ verify code server-side â†’ record `verified`, `expired`, `failed` or `cancelled`. Store only a hash of the OTP/challenge, never plaintext.
+22. Add cooldown, per-phone/per-IP/per-tenant rate limits, maximum attempts, daily channel quota and audit logs. Provider failure must fall back to another enabled channel or manual/WhatsApp review; it must not silently approve a risky order.
+23. The Angular UI should show channel status and Enable/Disable controls in Provider Integrations or Verification Settings. It should show `Configured`, `Disabled`, `Paused`, `Quota exhausted` or `Needs configuration`, not raw credentials.
+
+## Suggested scoring
+Use delivery/cancel ratio, sample size, provider agreement, provider trust weight, freshness and known central history. Keep `confidence` separate from `riskScore`; one order with zero delivery must not be treated like a large confirmed fraud history. Use Bayesian/sample-size smoothing.
+
+## Provider order
+Official API first; central fresh cache second; controlled scraping fallback third; manual review when confidence is low. Browser scraping must use isolated pages or a bounded page pool, selector/network-based waits instead of fixed sleeps, and always close/reset page state safely.
+
+## Database tables
+Use a current consolidated table such as `fraud_profiles` and an append-only history table such as `fraud_check_events`. Index normalized phone hash, tenant/store ID, last checked time and decision. Keep raw provider payloads restricted to Super Admin/auditor roles.
+
+## API-key rotation, Super Admin allocation and store quotas
+
+The screenshot's key-pool concept is required, but key rotation must be server-side and atomic. Never rotate keys in Angular.
+
+Use `api_keys` fields: `tenant_id` (null means Super Admin platform pool), `courier_name`, encrypted `key_value`, `allocation_type` (`platform` or `purchased`), `plan_reference`, `daily_limit`, `usage_count`, `last_reset_date`, and `status` (`active`, `paused`, `revoked`). Do not return `key_value` to any frontend; list only a masked preview.
+
+Implement a Super Admin-only management API:
+
+- `POST /v1/admin/api-keys` â€” add a key for a courier, assign it to platform or a tenant, set daily limit and optional plan reference.
+- `GET /v1/admin/api-keys` â€” list masked keys, usage, remaining quota, owner/tenant and status.
+- `PATCH /v1/admin/api-keys/:id` â€” pause, resume, revoke or change allocation.
+- `DELETE /v1/admin/api-keys/:id` â€” soft revoke; never expose the secret.
+- `POST /v1/admin/tenants/:tenantId/quota` â€” allocate the store's daily checks (for example 20 or 30).
+- `POST /v1/admin/tenants/:tenantId/credits` â€” add purchased credits/plan reference.
+- `GET /v1/admin/tenants/:tenantId/usage` â€” show daily usage and remaining allowance.
+
+Implement a tenant-facing read-only endpoint such as `GET /v1/fraud/quota` showing only `dailyLimit`, `used`, `remaining`, and purchased/platform allocation. The store admin may add a purchased provider key only if Super Admin policy explicitly allows it; otherwise all provider keys remain centrally managed.
+
+Rotation algorithm:
+
+1. Reset usage by Asia/Dhaka calendar date.
+2. Select an active key for the requested courier where `usage_count < daily_limit`.
+3. Prefer a key allocated to the tenant; otherwise use an eligible platform key.
+4. Claim quota with one atomic conditional update (`usage_count = usage_count + 1 ... usage_count < daily_limit`). Do not select and increment in separate unprotected steps.
+5. Prefer least-used/round-robin selection; random selection alone is not fair under concurrency.
+6. If a provider returns 401/403/429, pause or exhaust that key according to provider semantics and move to the next key. Do not retry a bad credential indefinitely.
+7. If all keys are unavailable, return `provider_quota_exhausted` and continue permitted non-API providers; never pretend the result is a clean customer.
+8. Keep a separate internal `check_quota` ledger keyed by tenant/day/request so a store cannot bypass its assigned 20/30-check allowance by repeatedly retrying or switching keys.
+
+A purchased key or credit package must have an immutable purchase/allocation record and an expiry/remaining-credit field. Do not model a purchased plan only by changing `daily_limit`, because that loses billing/audit history.
+
+## Security
+Use environment variables for secrets, authentication for admin endpoints, tenant authorization, request body limits, CORS allowlist, IP/tenant/phone rate limits, and redacted logs. Never commit `.env`, SQLite runtime databases, browser sessions, API keys or WhatsApp sessions.
+
+## Acceptance tests
+- 11-digit completion triggers one debounced request.
+- Repeated typing/request cancellation does not create duplicate scrapes.
+- Fresh central result returns fast.
+- Four providers run in parallel and a failed provider does not erase other results.
+- Total deadline is enforced.
+- Same phone concurrent requests share one in-flight lookup.
+- Provider conflict lowers confidence rather than producing a false safe result.
+- High-risk result blocks checkout server-side and opens WhatsApp fallback in Angular.
+- All customers, including clean customers, are stored in the central history.
+- A store cannot read another store's raw customer history.
+- Store Admin can enable/disable each channel only when allowed by Super Admin and configured.
+- Missing provider credentials keep the channel unavailable.
+- OTP is hashed, short-lived, rate-limited and never returned in API responses.
+- SMS, WhatsApp and email provider failures are visible and can fall back to another enabled channel.
+- Risky orders are not silently approved when all verification channels are unavailable.
+
+
+========================================
+FILE: FINGERPRINT_NETWORK_CHECKLIST.md
+========================================
+# Device, Fingerprint and Shared Fraud Network Checklist
+
+## What the current export has
+
+The exported fraud engine currently checks phone/courier history and API-key rotation. It does **not** currently collect browser/device fingerprints, VPN/IP reputation, email linkage, cross-store network edges, or a provider-grade bot/device signal. These must not be claimed as already implemented.
+
+## Recommended signal model
+
+Use multiple independent signals. No single signal should auto-block a customer:
+
+- `phone_hash`: normalized phone; retain raw phone only where operationally necessary and access-controlled.
+- `email_hash`: normalized email.
+- `ip_hash` and coarse geolocation/ASN; do not expose raw IP in store-facing responses.
+- `device_provider_id`: a consented/declared device identifier from a specialist provider or first-party account/device token.
+- `browser_signal_id`: provider-generated browser identifier, not an improvised permanent fingerprint.
+- `vpn_proxy_tor`: provider classification with confidence and observed timestamp.
+- `bot_automation`: provider classification.
+- `incognito_privacy_signal`: contextual signal only; never a fraud verdict.
+- `user_agent_hash`, browser family and OS family.
+- `email_phone_link`, `phone_ip_link`, `device_phone_link`, `device_email_link`.
+- `store_history` and `central_network_history`.
+
+## Shared fraud network
+
+Store a graph/edge record when the same normalized signal is observed across stores:
+
+`signal_type`, `signal_hash`, `tenant_id`, `customer_profile_id`, `first_seen_at`, `last_seen_at`, `outcome`, `confidence`, and `source`.
+
+Examples: one phone used across multiple stores, one provider device ID associated with several failed orders, or one IP/ASN associated with many accounts. A shared edge is only a risk feature; it is not proof that all linked customers are the same person.
+
+Use a tenant-aware policy:
+
+- store admins receive only the minimum decision and safe reason category;
+- Super Admin/auditors can inspect the cross-store graph;
+- raw values and provider responses stay restricted;
+- do not expose one store's customer details to another store.
+
+## Cross-browser reality
+
+A normal browser fingerprint cannot guarantee that Chrome, Firefox and Safari on the same physical device will produce one stable identity. Browser anti-fingerprinting, private browsing, extensions, OS updates and device changes deliberately reduce linkability. A commercial provider may improve probabilistic linking using server-side network/device signals, but it can still be wrong. Treat the result as `same_device_likely` with confidence, never as a guaranteed device ID.
+
+## Decision categories
+
+Route signals into separate categories already present in the product:
+
+- `phone_risk`
+- `ip_risk`
+- `device_risk`
+- `vpn_proxy_risk`
+- `email_risk`
+- `shared_network_risk`
+- `bot_automation_risk`
+- `courier_history_risk`
+- `privacy_context` (never auto-block by itself)
+
+Return `{ riskScore, confidence, decision, categories, reasons, dataStatus }`.
+
+Suggested policy:
+
+- one weak signal â†’ allow or monitor;
+- multiple independent medium signals â†’ review/OTP/WhatsApp verification;
+- strong courier history plus strong repeated cross-store linkage â†’ block;
+- VPN, incognito, privacy browser or shared IP alone â†’ never block;
+- provider unavailable or conflicting â†’ review/unverified, not clean/safe.
+
+## Provider integration
+
+Prefer a reputable device/fraud signal provider or Google reCAPTCHA Enterprise risk assessment over building a permanent fingerprint from canvas/audio/fonts. Keep provider calls server-side where possible, enforce timeout and consent/notice policy, and store only provider IDs/hashes and decision metadata required for fraud prevention.
+
+## Privacy controls
+
+Fingerprinting and cross-site/shared-network linking may be regulated as storage/access technology and personal-data processing. Before enabling it, document purpose, lawful basis/consent requirements, retention, access control, deletion/appeal process, and automated-decision review. Provide a neutral explanation to blocked users and a manual review path. Do not use fingerprinting for marketing or unrelated tracking.
+
+## Testing checklist
+
+- same browser/device repeated checkout links consistently when allowed;
+- different browsers on same device produce probabilistic, not guaranteed, linkage;
+- VPN/proxy/Tor signals are categorized but do not alone block;
+- shared office/mobile carrier IP does not cause a mass false block;
+- provider timeout produces `unverified`;
+- a phone high-risk in courier data and a new device can still be blocked by strong phone evidence;
+- a known device with a new phone is reviewed, not automatically trusted;
+- tenant isolation prevents cross-store raw data access;
+- Super Admin can inspect category, reason, source, confidence and audit trail;
+- every automated block can be overridden and audited.
+
+
+========================================
+FILE: src\fraudChecker.js
+========================================
+const puppeteer = require('puppeteer-extra');
+const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+const path = require('path');
+const fs = require('fs');
+
+puppeteer.use(StealthPlugin());
+
+let browserInstance = null;
+let pageEliteMart = null;
+let pageFraudCheckerLink = null;
+
+async function getBrowser() {
+    if (!browserInstance) {
+        const isWin = process.platform === 'win32';
+        const chromePath = isWin
+            ? path.join(__dirname, 'chrome-headless-shell', 'win64-146.0.7680.31', 'chrome-headless-shell-win64', 'chrome-headless-shell.exe')
+            : '/usr/bin/chromium-browser';
+
+        const launchOptions = {
+            headless: 'new',
+            args: [
+                '--no-sandbox',
+                '--disable-setuid-sandbox',
+                '--disable-gpu',
+                '--disable-dev-shm-usage',
+                '--disable-accelerated-2d-canvas',
+                '--no-first-run',
+                '--no-zygote',
+                '--single-process'
+            ]
+        };
+
+        if (fs.existsSync(chromePath)) {
+            launchOptions.executablePath = chromePath;
+        }
+
+        browserInstance = await puppeteer.launch(launchOptions);
+    }
+    return browserInstance;
+}
+
+async function getOptimizedPage() {
+    const browser = await getBrowser();
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+        const type = req.resourceType();
+        if (type === 'image' || type === 'font' || type === 'media' || type === 'stylesheet') {
+            req.abort();
+        } else {
+            req.continue();
+        }
+    });
+    return page;
+}
+
+async function getPageEliteMart() {
+    if (!pageEliteMart) pageEliteMart = await getOptimizedPage();
+    return pageEliteMart;
+}
+
+async function getPageFraudCheckerLink() {
+    if (!pageFraudCheckerLink) pageFraudCheckerLink = await getOptimizedPage();
+    return pageFraudCheckerLink;
+}
+
+/**
+ * Scrapes delivery stats from elitemart.com.bd
+ */
+async function scrapeEliteMart(phone) {
+    try {
+        const page = await getPageEliteMart();
+        console.log(`[Scraper] Navigating to EliteMart...`);
+        await page.goto('https://elitemart.com.bd/fraud-check-2', { waitUntil: 'networkidle2', timeout: 15000 });
+        
+        // Wait for input field
+        await page.waitForSelector('input[placeholder="Mobile Number"]', { timeout: 8000 });
+        
+        // Clear input field using page.evaluate to ensure it is empty
+        await page.evaluate(() => {
+            const input = document.querySelector('input[placeholder="Mobile Number"]');
+            if (input) {
+                input.value = '';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        });
+        
+        // Type the new number
+        await page.type('input[placeholder="Mobile Number"]', phone);
+        
+        // Click search button
+        await page.evaluate(() => {
+            const input = document.querySelector('input[placeholder="Mobile Number"]');
+            if (input) {
+                const form = input.closest('form');
+                if (form) {
+                    const btn = form.querySelector('button[type="submit"]');
+                    if (btn) btn.click();
+                }
+            }
+        });
+        
+        // Wait 3 seconds for results to load
+        await new Promise(r => setTimeout(r, 3000));
+        
+        // Extract stats from the DOM
+        const rows = await page.evaluate(() => {
+            const results = [];
+            const trs = document.querySelectorAll('.fc2-courier-table tbody tr');
+            trs.forEach(tr => {
+                const tds = tr.querySelectorAll('td');
+                if (tds.length >= 5) {
+                    results.push({
+                        courier: tds[0].innerText.trim(),
+                        orders: parseInt(tds[1].innerText.trim()) || 0,
+                        delivery: parseInt(tds[2].innerText.trim()) || 0,
+                        cancel: parseInt(tds[3].innerText.trim()) || 0,
+                        rate: tds[4].innerText.trim()
+                    });
+                }
+            });
+            return results;
+        });
+        
+        return rows;
+    } catch (e) {
+        console.error('[Scraper] Error scraping EliteMart:', e.message);
+        return [];
+    }
+}
+
+/**
+ * Scrapes delivery stats from fraudchecker.link
+ */
+async function scrapeFraudCheckerLink(phone) {
+    try {
+        const page = await getPageFraudCheckerLink();
+        console.log(`[Scraper] Navigating to FraudChecker.link...`);
+        await page.goto('https://fraudchecker.link/free-fraud-checker-bd/', { waitUntil: 'networkidle2', timeout: 15000 });
+        
+        // Wait for input field
+        await page.waitForSelector('input[placeholder*="Enter mobile number"]', { timeout: 8000 });
+        
+        // Clear input field using page.evaluate to ensure it is empty
+        await page.evaluate(() => {
+            const input = document.querySelector('input[placeholder*="Enter mobile number"]');
+            if (input) {
+                input.value = '';
+            }
+        });
+        
+        // Type the new number
+        await page.type('input[placeholder*="Enter mobile number"]', phone);
+        
+        // Click search button
+        await page.evaluate(() => {
+            const buttons = Array.from(document.querySelectorAll('button'));
+            const searchBtn = buttons.find(b => b.innerText.includes('Search') || b.textContent.includes('Search'));
+            if (searchBtn) searchBtn.click();
+        });
+        
+        // Wait 3.5 seconds for results to load
+        await new Promise(r => setTimeout(r, 3500));
+        
+        // Close any modal ads if present
+        await page.evaluate(() => {
+            const adCloseButtons = Array.from(document.querySelectorAll('button, div, span')).filter(el => {
+                const style = window.getComputedStyle(el);
+                return style.position === 'absolute' && (el.innerText === 'X' || el.textContent === 'X' || el.classList.contains('close'));
+            });
+            if (adCloseButtons.length > 0) {
+                adCloseButtons[0].click();
+            }
+        });
+        
+        // Extract table rows
+        const rows = await page.evaluate(() => {
+            const results = [];
+            const trs = document.querySelectorAll('table tbody tr');
+            trs.forEach(tr => {
+                const tds = tr.querySelectorAll('td');
+                if (tds.length >= 5) {
+                    results.push({
+                        courier: tds[0].innerText.trim(),
+                        orders: parseInt(tds[1].innerText.trim()) || 0,
+                        delivery: parseInt(tds[2].innerText.trim()) || 0,
+                        cancel: parseInt(tds[3].innerText.trim()) || 0,
+                        rate: tds[4].innerText.trim()
+                    });
+                }
+            });
+            return results;
+        });
+        
+        return rows;
+    } catch (e) {
+        console.error('[Scraper] Error scraping FraudChecker.link:', e.message);
+        return [];
+    }
+}
+
+async function fetchBdCourierApi(phone, userId) {
+    if (!userId) return [];
+    try {
+        const { claimApiKey, releaseApiKeyQuota } = require('./courierApiManager');
+        const apiKeyObj = await claimApiKey('BD Courier', userId);
+        if (!apiKeyObj) return [];
+
+        console.log(`[FraudCheck] Using API key ID ${apiKeyObj.id}...`);
+        const axios = require('axios');
+        const response = await axios.post(`https://api.bdcourier.com/courier-check`, 
+            { phone: phone },
+            {
+                headers: { 
+                    'Authorization': `Bearer ${apiKeyObj.key_value}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: 5000
+            }
+        );
+        
+        const bdCourierRows = [];
+        if (response.data && response.data.status === 'success') {
+            const apiData = response.data.data;
+            if (apiData) {
+                for (const [key, stat] of Object.entries(apiData)) {
+                    if (key === 'summary') continue;
+                    bdCourierRows.push({
+                        courier: stat.name || key,
+                        orders: parseInt(stat.total_parcel) || 0,
+                        delivery: parseInt(stat.success_parcel) || 0,
+                        cancel: parseInt(stat.cancelled_parcel) || 0,
+                        rate: stat.success_ratio ? stat.success_ratio + '%' : '0%'
+                    });
+                }
+            }
+        }
+        return bdCourierRows;
+    } catch (apiErr) {
+        console.error('[FraudCheck] BD Courier API error:', apiErr.message);
+        return [];
+    }
+}
+
+/**
+ * Checks the courier/purchase history for a given phone number by scraping multiple free sources and API.
+ * @param {string} phone 
+ * @param {number} userId
+ * @returns {Promise<Object>} Returns courier stats.
+ */
+async function checkFraudHistory(phone, userId = null) {
+    try {
+        console.log(`[FraudCheck] Scraping history for ${phone}...`);
+        
+        // Run all scrapers and API concurrently
+        const [eliteResult, linkResult, apiResult] = await Promise.allSettled([
+            scrapeEliteMart(phone),
+            scrapeFraudCheckerLink(phone),
+            fetchBdCourierApi(phone, userId)
+        ]);
+        
+        const eliteRows = eliteResult.status === 'fulfilled' ? eliteResult.value : [];
+        const linkRows = linkResult.status === 'fulfilled' ? linkResult.value : [];
+        const bdCourierRows = apiResult.status === 'fulfilled' ? apiResult.value : [];
+        
+        // Combine results using Maximum logic
+        const combinedCouriers = {};
+        
+        const processRows = (rows) => {
+            rows.forEach(r => {
+                if (r.orders === 0 && r.delivery === 0 && r.cancel === 0) return; // Skip empty rows
+                
+                const key = r.courier.toLowerCase().trim();
+                if (!combinedCouriers[key]) {
+                    combinedCouriers[key] = {
+                        courier: r.courier,
+                        orders: r.orders,
+                        delivery: r.delivery,
+                        cancel: r.cancel
+                    };
+                } else {
+                    if (r.orders > combinedCouriers[key].orders) {
+                        combinedCouriers[key].orders = r.orders;
+                        combinedCouriers[key].delivery = r.delivery;
+                        combinedCouriers[key].cancel = r.cancel;
+                    }
+                }
+            });
+        };
+        
+        processRows(eliteRows);
+        processRows(linkRows);
+        processRows(bdCourierRows);
+        
+        // Format combined results
+        const finalRows = Object.values(combinedCouriers);
+        
+        // Calculate totals
+        let totalOrders = 0;
+        let totalDelivery = 0;
+        let totalCancel = 0;
+        let finalCourierString = '-';
+        
+        if (finalRows.length > 0) {
+            finalRows.forEach(r => {
+                totalOrders += r.orders;
+                totalDelivery += r.delivery;
+                totalCancel += r.cancel;
+            });
+            // Create formatted string like "RedX-3, Steadfast-2"
+            finalCourierString = finalRows.map(r => `${r.courier}-${r.orders}`).join(', ');
+        }
+        
+        const successRate = totalOrders > 0 ? Math.round((totalDelivery / totalOrders) * 100) : 0;
+        
+        const stats = {
+            phone: phone,
+            courier: finalCourierString,
+            totalOrders: totalOrders,
+            totalDelivery: totalDelivery,
+            totalCancel: totalCancel,
+            successRate: `${successRate}%`
+        };
+        
+        console.log(`[FraudCheck] Combined results for ${phone}:`, stats);
+        return stats;
+        
+    } catch (error) {
+        console.error(`[FraudCheck] Error during multi-source scraping for ${phone}:`, error.message);
+        return {
+            phone: phone,
+            courier: '-',
+            totalOrders: 0,
+            totalDelivery: 0,
+            totalCancel: 0,
+            successRate: '0%'
+        };
+    }
+}
+
+module.exports = {
+    checkFraudHistory
+};
+
+
+========================================
+FILE: src\courierApiManager.js
+========================================
+const { all, run } = require('./db');
+
+function todayDhaka() {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+}
+
+async function resetDailyUsage() {
+    const today = todayDhaka();
+    await run(`UPDATE api_keys
+               SET usage_count = 0, last_reset_date = ?
+               WHERE last_reset_date IS NULL OR last_reset_date <> ?`, [today, today]);
+    return today;
+}
+
+/**
+ * Atomically claims one available key. The returned key has already consumed
+ * one unit, so concurrent requests cannot overspend the daily quota.
+ */
+async function claimApiKey(courierName = 'BD Courier', tenantId = null) {
+    const today = await resetDailyUsage();
+    const candidates = await all(`SELECT id, key_value, usage_count, daily_limit
+        FROM api_keys
+        WHERE LOWER(courier_name) = LOWER(?)
+          AND (tenant_id = ? OR tenant_id IS NULL)
+          AND status = 'active'
+          AND usage_count < daily_limit
+        ORDER BY CASE WHEN tenant_id = ? THEN 0 ELSE 1 END, usage_count ASC, id ASC`, [courierName, tenantId, tenantId]);
+
+    for (const candidate of candidates) {
+        const result = await run(`UPDATE api_keys
+            SET usage_count = usage_count + 1, last_reset_date = ?
+            WHERE id = ? AND status = 'active' AND usage_count < daily_limit`, [today, candidate.id]);
+        if (result.changes === 1) {
+            return {
+                id: candidate.id,
+                key_value: candidate.key_value,
+                usage_count: candidate.usage_count + 1,
+                daily_limit: candidate.daily_limit
+            };
+        }
+    }
+    return null;
+}
+
+async function releaseApiKeyQuota(keyId) {
+    if (!keyId) return;
+    await run(`UPDATE api_keys SET usage_count = CASE WHEN usage_count > 0 THEN usage_count - 1 ELSE 0 END WHERE id = ?`, [keyId]);
+}
+
+async function listApiKeys(courierName) {
+    await resetDailyUsage();
+    if (courierName) {
+        return all(`SELECT id, courier_name, key_value, daily_limit, usage_count, status, last_reset_date, created_at
+                    FROM api_keys WHERE LOWER(courier_name) = LOWER(?) ORDER BY courier_name, id DESC`, [courierName]);
+    }
+    return all(`SELECT id, courier_name, key_value, daily_limit, usage_count, status, last_reset_date, created_at
+                FROM api_keys ORDER BY courier_name, id DESC`);
+}
+
+async function setApiKeyStatus(keyId, status) {
+    if (!['active', 'paused', 'revoked'].includes(status)) throw new Error('Invalid API key status');
+    return run(`UPDATE api_keys SET status = ? WHERE id = ?`, [status, keyId]);
+}
+
+module.exports = {
+    claimApiKey,
+    releaseApiKeyQuota,
+    listApiKeys,
+    setApiKeyStatus,
+    resetDailyUsage
+};
+
+
+========================================
+FILE: src\db.js
+========================================
+const sqlite3 = require('sqlite3').verbose();
+const path = require('path');
+const bcrypt = require('bcrypt');
+
+const dbPath = path.join(__dirname, '..', 'database.sqlite');
+const db = new sqlite3.Database(dbPath);
+
+// Enable WAL mode for high concurrency
+db.run("PRAGMA journal_mode = WAL;");
+db.run("PRAGMA busy_timeout = 5000;");
+
+// Helper wrapper for async sqlite queries
+function run(sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) {
+            if (err) return reject(err);
+            resolve({ lastID: this.lastID, changes: this.changes });
+        });
+    });
+}
+
+function get(sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => {
+            if (err) return reject(err);
+            resolve(row);
+        });
+    });
+}
+
+function all(sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.all(sql, params, (err, rows) => {
+            if (err) return reject(err);
+            resolve(rows);
+        });
+    });
+}
+
+async function addColumnIfNotExists(table, column, definition) {
+    try {
+        await run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    } catch (e) {
+        // Ignored if column already exists
+    }
+}
+
+async function initDB() {
+    // 1. Users Table
+    await run(`CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password TEXT NOT NULL,
+        full_name TEXT,
+        role TEXT DEFAULT 'representative', -- 'admin' or 'representative'
+        status TEXT DEFAULT 'active',        -- 'active' or 'deactivated'
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+
+    // Ensure columns exist in case table was created previously
+    await addColumnIfNotExists('users', 'full_name', 'TEXT');
+    await addColumnIfNotExists('users', 'status', "TEXT DEFAULT 'active'");
+    await addColumnIfNotExists('users', 'avatar', 'TEXT');
+
+    // 2. Central Customers Table (Global Intelligence DB)
+    await run(`CREATE TABLE IF NOT EXISTS central_customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        phone TEXT UNIQUE NOT NULL,
+        total_orders INTEGER DEFAULT 0,
+        total_delivery INTEGER DEFAULT 0,
+        total_cancel INTEGER DEFAULT 0,
+        success_rate REAL DEFAULT 0,
+        risk_level TEXT DEFAULT 'Unknown',
+        courier_details TEXT DEFAULT '{}',
+        has_whatsapp BOOLEAN DEFAULT 0,
+        last_checked_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_customers_phone ON central_customers(phone)`);
+
+    // 3. Verifications Table (Audit Trail for Representatives & Automations)
+    await run(`CREATE TABLE IF NOT EXISTS verifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        phone TEXT NOT NULL,
+        order_ref TEXT,
+        check_type TEXT DEFAULT 'manual', -- 'manual', 'auto_harvest', 'excel_upload'
+        total_orders INTEGER DEFAULT 0,
+        total_delivery INTEGER DEFAULT 0,
+        total_cancel INTEGER DEFAULT 0,
+        success_rate REAL DEFAULT 0,
+        risk_level TEXT DEFAULT 'Safe',
+        status_badge TEXT DEFAULT 'Safe',
+        courier_breakdown TEXT DEFAULT '[]',
+        has_whatsapp BOOLEAN DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
+    )`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_verifications_user ON verifications(user_id)`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_verifications_phone ON verifications(phone)`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_verifications_date ON verifications(created_at)`);
+
+    // 4. Global API Keys Pool
+    await run(`CREATE TABLE IF NOT EXISTS api_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT,
+        courier_name TEXT NOT NULL,
+        key_value TEXT NOT NULL,
+        allocation_type TEXT DEFAULT 'platform', -- 'platform' or 'purchased'
+        plan_reference TEXT,
+        daily_limit INTEGER DEFAULT 50,
+        usage_count INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'active',
+        last_reset_date TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    await addColumnIfNotExists('api_keys', 'tenant_id', 'TEXT');
+    await addColumnIfNotExists('api_keys', 'allocation_type', "TEXT DEFAULT 'platform'");
+    await addColumnIfNotExists('api_keys', 'plan_reference', 'TEXT');
+    await run(`CREATE INDEX IF NOT EXISTS idx_api_keys_courier_status ON api_keys(courier_name, status)`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_api_keys_tenant ON api_keys(tenant_id)`);
+
+    // 5. Store verification channel configuration (SMS, WhatsApp, email)
+    await run(`CREATE TABLE IF NOT EXISTS verification_channels (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK(channel IN ('sms', 'whatsapp', 'email')),
+        provider TEXT,
+        sender TEXT,
+        endpoint TEXT,
+        secret_ref TEXT,
+        template_id TEXT,
+        enabled INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'disabled',
+        daily_limit INTEGER DEFAULT 0,
+        used_today INTEGER DEFAULT 0,
+        last_reset_date TEXT,
+        cooldown_seconds INTEGER DEFAULT 60,
+        updated_by INTEGER,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(tenant_id, channel)
+    )`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_verification_channels_tenant ON verification_channels(tenant_id)`);
+
+    // 6. OTP/challenge audit ledger; never store plaintext codes
+    await run(`CREATE TABLE IF NOT EXISTS verification_challenges (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK(channel IN ('sms', 'whatsapp', 'email')),
+        destination_hash TEXT NOT NULL,
+        purpose TEXT DEFAULT 'fraud_review',
+        code_hash TEXT NOT NULL,
+        status TEXT DEFAULT 'pending',
+        attempts INTEGER DEFAULT 0,
+        expires_at DATETIME NOT NULL,
+        verified_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    await run(`CREATE INDEX IF NOT EXISTS idx_verification_challenges_lookup ON verification_challenges(tenant_id, destination_hash, status)`);
+
+    // 7. Harvest Jobs / Crawler State
+    await run(`CREATE TABLE IF NOT EXISTS harvest_state (
+        id INTEGER PRIMARY KEY,
+        is_running BOOLEAN DEFAULT 0,
+        target_count INTEGER DEFAULT 0,
+        processed_count INTEGER DEFAULT 0,
+        hits_found INTEGER DEFAULT 0,
+        current_phone TEXT,
+        selected_operators TEXT DEFAULT 'all',
+        last_updated DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+
+    // Ensure state row exists
+    const state = await get(`SELECT id FROM harvest_state WHERE id = 1`);
+    if (!state) {
+        await run(`INSERT INTO harvest_state (id, is_running, target_count, processed_count, hits_found) VALUES (1, 0, 0, 0, 0)`);
+    }
+
+    // Default Admin User
+    const admin = await get(`SELECT id FROM users WHERE username = 'admin'`);
+    if (!admin) {
+        const defaultAdminPassword = process.env.DEFAULT_ADMIN_PASSWORD;
+        if (!defaultAdminPassword) {
+            console.warn('[DB] DEFAULT_ADMIN_PASSWORD is not set; no default admin was created.');
+            return;
+        }
+        const hash = await bcrypt.hash(defaultAdminPassword, 10);
+        await run(`INSERT INTO users (username, password, full_name, role, status) VALUES (?, ?, ?, ?, ?)`,
+            ['admin', hash, 'Super Administrator', 'admin', 'active']
+        );
+        console.log('[DB] Default admin created from DEFAULT_ADMIN_PASSWORD');
+    } else {
+        // Update admin full_name and role if needed
+        await run(`UPDATE users SET full_name = 'Super Administrator', role = 'admin', status = 'active' WHERE username = 'admin'`);
+    }
+
+    // Default Representative for testing
+    const rep = await get(`SELECT id FROM users WHERE username = 'rep1'`);
+    if (!rep && process.env.DEFAULT_REP_PASSWORD) {
+        const hash = await bcrypt.hash(process.env.DEFAULT_REP_PASSWORD, 10);
+        await run(`INSERT INTO users (username, password, full_name, role, status) VALUES (?, ?, ?, ?, ?)`,
+            ['rep1', hash, 'Representative 1', 'representative', 'active']
+        );
+        console.log('[DB] Default representative created from DEFAULT_REP_PASSWORD');
+    }
+
+    console.log('[DB] Store Guard AI Database Initialized successfully.');
+}
+
+module.exports = {
+    db,
+    run,
+    get,
+    all,
+    initDB
+};
+
+
+========================================
+FILE: src\riskSignals.js
+========================================
+function normalizeSignalValue(value) {
+    return String(value ?? '').trim().toLowerCase();
+}
+
+function classifySignals(input = {}) {
+    const categories = [];
+    const reasons = [];
+    const add = (category, reason) => {
+        if (!categories.includes(category)) categories.push(category);
+        if (reason && !reasons.includes(reason)) reasons.push(reason);
+    };
+
+    if (input.phoneRisk === 'high') add('phone_risk', 'high_phone_risk');
+    if (input.ipRisk === 'high') add('ip_risk', 'high_ip_risk');
+    if (input.deviceRisk === 'high') add('device_risk', 'high_device_risk');
+    if (input.emailRisk === 'high') add('email_risk', 'high_email_risk');
+    if (input.sharedNetworkRisk === 'high') add('shared_network_risk', 'repeated_cross_store_link');
+    if (input.vpnProxy === 'detected') add('vpn_proxy_risk', 'vpn_or_proxy_detected');
+    if (input.bot === 'detected') add('bot_automation_risk', 'automation_signal_detected');
+    if (input.courierRisk === 'high') add('courier_history_risk', 'high_courier_return_history');
+
+    // Privacy/incognito signals are context only and must not independently block.
+    if (input.incognito === true || input.privacyBrowser === true) {
+        add('privacy_context', 'privacy_mode_detected');
+    }
+
+    const strongSignals = [input.phoneRisk, input.courierRisk, input.sharedNetworkRisk, input.deviceRisk]
+        .filter(value => value === 'high').length;
+    const mediumSignals = [input.ipRisk, input.emailRisk, input.vpnProxy, input.bot]
+        .filter(value => value === 'high' || value === 'detected').length;
+
+    let decision = 'allow';
+    if (input.dataStatus === 'degraded' || input.dataStatus === 'unverified') {
+        decision = strongSignals >= 2 ? 'review' : 'review';
+    } else if (strongSignals >= 2 || (strongSignals >= 1 && mediumSignals >= 2)) {
+        decision = 'block';
+    } else if (strongSignals === 1 || mediumSignals >= 2) {
+        decision = 'review';
+    }
+
+    return {
+        decision,
+        categories,
+        reasons,
+        confidence: Number.isFinite(Number(input.confidence)) ? Math.max(0, Math.min(1, Number(input.confidence))) : 0,
+        riskScore: Number.isFinite(Number(input.riskScore)) ? Math.max(0, Math.min(100, Number(input.riskScore))) : 0
+    };
+}
+
+function buildSignalRecord({ tenantId, profileId, phoneHash, emailHash, ipHash, provider = 'first_party', input = {} }) {
+    return {
+        tenantId: tenantId ?? null,
+        profileId: profileId ?? null,
+        phoneHash: phoneHash ?? null,
+        emailHash: emailHash ?? null,
+        ipHash: ipHash ?? null,
+        provider,
+        deviceProviderId: normalizeSignalValue(input.deviceProviderId) || null,
+        browserSignalId: normalizeSignalValue(input.browserSignalId) || null,
+        vpnProxy: input.vpnProxy || 'unknown',
+        bot: input.bot || 'unknown',
+        observedAt: new Date().toISOString()
+    };
+}
+
+module.exports = { classifySignals, buildSignalRecord, normalizeSignalValue };
+
+
+========================================
+FILE: src\verificationChannels.js
+========================================
+const CHANNELS = Object.freeze(['sms', 'whatsapp', 'email']);
+const STATUSES = Object.freeze(['disabled', 'enabled', 'misconfigured', 'paused']);
+
+function assertChannel(channel) {
+    if (!CHANNELS.includes(channel)) throw new Error(`Unsupported verification channel: ${channel}`);
+}
+
+function normalizeChannelConfig(channel, input = {}) {
+    assertChannel(channel);
+    const config = {
+        provider: String(input.provider || '').trim(),
+        sender: String(input.sender || '').trim(),
+        endpoint: String(input.endpoint || '').trim(),
+        secretRef: String(input.secretRef || '').trim(),
+        templateId: String(input.templateId || '').trim(),
+        enabled: input.enabled === true,
+        dailyLimit: Math.max(0, Number(input.dailyLimit || 0)),
+        cooldownSeconds: Math.max(30, Number(input.cooldownSeconds || 60))
+    };
+    if (config.enabled && (!config.provider || !config.secretRef)) {
+        throw new Error(`${channel} verification requires provider and secretRef before enabling`);
+    }
+    return config;
+}
+
+function maskSecret(value) {
+    const text = String(value || '');
+    if (!text) return null;
+    if (text.length <= 8) return 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢';
+    return `${text.slice(0, 3)}â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢${text.slice(-3)}`;
+}
+
+function publicChannelView(channel, config = {}) {
+    assertChannel(channel);
+    return {
+        channel,
+        provider: config.provider || null,
+        sender: config.sender || null,
+        templateId: config.templateId || null,
+        enabled: config.enabled === true,
+        status: config.status || (config.enabled ? 'enabled' : 'disabled'),
+        dailyLimit: Number(config.dailyLimit || 0),
+        usedToday: Number(config.usedToday || 0),
+        remainingToday: Math.max(0, Number(config.dailyLimit || 0) - Number(config.usedToday || 0)),
+        secretConfigured: Boolean(config.secretRef || config.secret),
+        secretPreview: maskSecret(config.secretRef || config.secret)
+    };
+}
+
+function buildVerificationPolicy(settings = {}) {
+    return {
+        sms: publicChannelView('sms', settings.sms),
+        whatsapp: publicChannelView('whatsapp', settings.whatsapp),
+        email: publicChannelView('email', settings.email),
+        fallbackOrder: (settings.fallbackOrder || ['whatsapp', 'sms', 'email'])
+            .filter(channel => CHANNELS.includes(channel)),
+        requireForDecision: settings.requireForDecision || 'review'
+    };
+}
+
+function chooseVerificationChannel(policy, preferred) {
+    const ordered = preferred && CHANNELS.includes(preferred)
+        ? [preferred, ...(policy.fallbackOrder || [])]
+        : (policy.fallbackOrder || CHANNELS);
+    return [...new Set(ordered)].find(channel => policy[channel]?.enabled && policy[channel]?.remainingToday > 0) || null;
+}
+
+module.exports = {
+    CHANNELS,
+    STATUSES,
+    assertChannel,
+    normalizeChannelConfig,
+    publicChannelView,
+    buildVerificationPolicy,
+    chooseVerificationChannel,
+    maskSecret
+};
+

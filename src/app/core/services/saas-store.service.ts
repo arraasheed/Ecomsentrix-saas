@@ -152,6 +152,186 @@ export const DEFAULT_PLATFORM_CHANGELOGS: PlatformChangelog[] = [
   },
 ];
 
+export const DEFAULT_STARTER_PACKAGES: SubscriptionPackage[] = [
+  {
+    id: 'starter',
+    name: 'Starter Store',
+    nameBn: 'নবযাত্রা প্যাক',
+    icon: 'rocket_launch',
+    audience: 'For early-stage F-commerce & boutique sellers',
+    monthlyPriceBdt: 499,
+    yearlyPriceBdt: 4990,
+    productLimit: 100,
+    monthlyOrderLimit: 500,
+    staffLimit: 2,
+    featureKeys: [
+      'delivery_charge',
+      'order_settings',
+      'product_settings',
+      'currency_country',
+      'invoice_customizer',
+      'chat_manage',
+    ],
+    isPopular: false,
+    sortOrder: 1,
+    buttonColorMode: 'GRADIENT',
+    buttonColorStart: '#032679',
+    buttonColorEnd: '#f37700',
+    buttonBorderColor: '#fb923c',
+    buttonBorderRadiusPx: 14,
+    buttonEffectEnabled: true,
+    buttonEffectStyle: 'RISING_BUBBLES',
+    active: true,
+  },
+  {
+    id: 'growth',
+    name: 'Growth Commerce',
+    nameBn: 'সমৃদ্ধি প্যাক',
+    icon: 'workspace_premium',
+    audience: 'For scaling D2C brands running Meta Ads & Courier',
+    monthlyPriceBdt: 1299,
+    yearlyPriceBdt: 12990,
+    productLimit: 1500,
+    monthlyOrderLimit: 5000,
+    staffLimit: 6,
+    featureKeys: [
+      'delivery_charge',
+      'order_settings',
+      'product_settings',
+      'currency_country',
+      'invoice_customizer',
+      'chat_manage',
+      'live_fraud_checker',
+      'fraud_ip_blocker',
+      'courier_sync',
+      'payment_gateways',
+      'advance_payment',
+      'sms_gateway',
+      'meta_pixel_isolate',
+      'facebook_catalog',
+      'manage_offers',
+      'product_reviews',
+      'landing_page_builder',
+      'custom_fonts',
+    ],
+    isPopular: true,
+    sortOrder: 2,
+    buttonColorMode: 'GRADIENT',
+    buttonColorStart: '#5b21b6',
+    buttonColorEnd: '#d946ef',
+    buttonBorderColor: '#c084fc',
+    buttonBorderRadiusPx: 14,
+    buttonEffectEnabled: true,
+    buttonEffectStyle: 'RISING_BUBBLES',
+    active: true,
+  },
+  {
+    id: 'enterprise',
+    name: 'Enterprise OS',
+    nameBn: 'দিগন্ত প্যাক',
+    icon: 'diamond',
+    audience: 'For high-volume brands with custom domains & ERP',
+    monthlyPriceBdt: 2999,
+    yearlyPriceBdt: 29990,
+    productLimit: 25000,
+    monthlyOrderLimit: 100000,
+    staffLimit: 10,
+    featureKeys: [
+      'delivery_charge',
+      'order_settings',
+      'product_settings',
+      'currency_country',
+      'invoice_customizer',
+      'chat_manage',
+      'live_fraud_checker',
+      'fraud_ip_blocker',
+      'courier_sync',
+      'payment_gateways',
+      'advance_payment',
+      'sms_gateway',
+      'meta_pixel_isolate',
+      'facebook_catalog',
+      'manage_offers',
+      'product_reviews',
+      'landing_page_builder',
+      'custom_fonts',
+      'custom_domain',
+      'plug_play_themes',
+      'tiktok_pixel',
+      'gtm_datalayer',
+      'social_login',
+      'google_console',
+      'accounts_erp_v2',
+      'staff_management_office',
+    ],
+    isPopular: false,
+    sortOrder: 3,
+    buttonColorMode: 'GRADIENT',
+    buttonColorStart: '#0c4a6e',
+    buttonColorEnd: '#0d9488',
+    buttonBorderColor: '#38bdf8',
+    buttonBorderRadiusPx: 14,
+    buttonEffectEnabled: true,
+    buttonEffectStyle: 'RISING_BUBBLES',
+    active: true,
+  },
+];
+
+function extractTimestampMs(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'object') {
+    const obj = value as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      return obj.toMillis();
+    }
+    if (typeof obj.seconds === 'number') {
+      return obj.seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+function mergeCatalogByTimestamp<T extends { updatedAt?: unknown; createdAt?: unknown }>(
+  firestoreItems: T[],
+  serverItems: T[],
+  getKey: (item: T) => string,
+): T[] {
+  const merged = new Map<string, T>();
+  for (const item of firestoreItems) {
+    merged.set(getKey(item), item);
+  }
+  for (const sItem of serverItems) {
+    const key = getKey(sItem);
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, sItem);
+      continue;
+    }
+    const serverMs = extractTimestampMs(sItem.updatedAt ?? sItem.createdAt);
+    const fsMs = extractTimestampMs(existing.updatedAt ?? existing.createdAt);
+    if (serverMs >= fsMs) {
+      merged.set(key, sItem);
+    }
+  }
+  return Array.from(merged.values());
+}
+
+interface ServerPublicCatalogResponse {
+  platformSettings?: PlatformSettings | null;
+  packages?: SubscriptionPackage[];
+  features?: PlatformFeature[];
+  themeTemplates?: ThemeTemplate[];
+  themeBlocks?: ThemeBlock[];
+  customFonts?: CustomFont[];
+  tutorials?: PlatformTutorial[];
+  changelogs?: PlatformChangelog[];
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -160,7 +340,7 @@ export class SaasStoreService {
   private readonly fonts = inject(FontEngineService);
 
   readonly platformSettings = signal<PlatformSettings | null>(null);
-  readonly packages = signal<SubscriptionPackage[]>([]);
+  readonly packages = signal<SubscriptionPackage[]>(DEFAULT_STARTER_PACKAGES);
   readonly features = signal<PlatformFeature[]>([]);
   readonly themes = signal<ThemeTemplate[]>([]);
   readonly blocks = signal<ThemeBlock[]>([]);
@@ -294,10 +474,21 @@ export class SaasStoreService {
     );
   }
 
+  private async fetchServerPublicCatalog(): Promise<ServerPublicCatalogResponse | null> {
+    if (!isPlatformBrowser(this.platformId)) return null;
+    try {
+      const resp = await fetch('/api/v1/public/platform-catalog', { cache: 'no-store' });
+      if (!resp.ok) return null;
+      return (await resp.json()) as ServerPublicCatalogResponse;
+    } catch {
+      return null;
+    }
+  }
+
   async refreshPublicCatalog(): Promise<void> {
     this.catalogLoading.set(true);
     try {
-      const [settings, pkgs, feats, themeList, blockList, fontList, tutList, chgList] = await Promise.all([
+      const results = await Promise.allSettled([
         this.fb.getDocDataFromServer<PlatformSettings>('platformSettings', 'global'),
         this.fb.listDocsFromServer<SubscriptionPackage>('packages', where('active', '==', true)),
         this.fb.listDocs<PlatformFeature>('features', where('active', '==', true)),
@@ -306,150 +497,231 @@ export class SaasStoreService {
         this.fb.listDocs<CustomFont>('customFonts', where('active', '==', true)),
         this.fb.listDocs<PlatformTutorial>('tutorials', where('active', '==', true)),
         this.fb.listDocs<PlatformChangelog>('changelogs', where('active', '==', true)),
+        this.fetchServerPublicCatalog(),
       ]);
 
-      if (settings) {
+      const settings = results[0].status === 'fulfilled' ? results[0].value : null;
+      const pkgs = results[1].status === 'fulfilled' ? results[1].value : [];
+      const feats = results[2].status === 'fulfilled' ? results[2].value : [];
+      const themeList = results[3].status === 'fulfilled' ? results[3].value : [];
+      const blockList = results[4].status === 'fulfilled' ? results[4].value : [];
+      const fontList = results[5].status === 'fulfilled' ? results[5].value : [];
+      const tutList = results[6].status === 'fulfilled' ? results[6].value : [];
+      const chgList = results[7].status === 'fulfilled' ? results[7].value : [];
+      const serverCatalog = results[8].status === 'fulfilled' ? results[8].value : null;
+
+      const serverSettings = serverCatalog?.platformSettings ?? null;
+      if (serverSettings && (!settings || extractTimestampMs(serverSettings.updatedAt) >= extractTimestampMs(settings.updatedAt))) {
+        this.applyPlatformSettingsSnapshot(serverSettings);
+      } else if (settings) {
         this.applyPlatformSettingsSnapshot(settings);
       }
 
-      this.packages.set([...pkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-      this.features.set([...feats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-      this.themes.set(themeList);
-      this.blocks.set(blockList);
-      this.customFonts.set(fontList);
-      if (tutList.length > 0) {
-        this.tutorials.set([...tutList].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      const mergedPkgs = mergeCatalogByTimestamp(pkgs, serverCatalog?.packages ?? [], (p) => p.id);
+      if (mergedPkgs.length > 0) {
+        this.packages.set([...mergedPkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      } else if (this.packages().length === 0) {
+        this.packages.set(DEFAULT_STARTER_PACKAGES);
       }
-      if (chgList.length > 0) {
-        this.changelogs.set([...chgList].sort((a, b) => b.version.localeCompare(a.version)));
+
+      const mergedFeats = mergeCatalogByTimestamp(feats, serverCatalog?.features ?? [], (f) => f.key);
+      if (mergedFeats.length > 0) {
+        this.features.set([...mergedFeats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+
+      const mergedThemes = mergeCatalogByTimestamp(themeList, serverCatalog?.themeTemplates ?? [], (t) => t.id);
+      if (mergedThemes.length > 0) this.themes.set(mergedThemes);
+
+      const mergedBlocks = mergeCatalogByTimestamp(blockList, serverCatalog?.themeBlocks ?? [], (b) => b.id);
+      if (mergedBlocks.length > 0) this.blocks.set(mergedBlocks);
+
+      const mergedFonts = mergeCatalogByTimestamp(fontList, serverCatalog?.customFonts ?? [], (f) => f.id);
+      if (mergedFonts.length > 0) this.customFonts.set(mergedFonts);
+
+      const mergedTuts = mergeCatalogByTimestamp(tutList, serverCatalog?.tutorials ?? [], (t) => t.id);
+      if (mergedTuts.length > 0) {
+        this.tutorials.set([...mergedTuts].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+
+      const mergedChgs = mergeCatalogByTimestamp(chgList, serverCatalog?.changelogs ?? [], (c) => c.id);
+      if (mergedChgs.length > 0) {
+        this.changelogs.set([...mergedChgs].sort((a, b) => b.version.localeCompare(a.version)));
       }
     } finally {
       this.catalogLoading.set(false);
     }
   }
 
-  async refreshUserContext(uid: string, isSuperAdmin: boolean): Promise<void> {
-    if (!this.fb.isFirebaseNativeAuth()) {
-      const token = this.fb.authBearerToken();
-      if (!token) {
+  private async loadServerMerchantContext(): Promise<void> {
+    const token = this.fb.authBearerToken();
+    if (!token) {
+      this.myTenants.set([]);
+      this.subscriptionRequests.set([]);
+      this.supportTickets.set([]);
+      return;
+    }
+    try {
+      const [storesResp, reqsResp, ticketsResp] = await Promise.all([
+        fetch('/api/v1/merchant/stores', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch('/api/v1/merchant/subscription-requests', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch('/api/v1/merchant/support-tickets', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+      if (!storesResp.ok) {
         this.myTenants.set([]);
         this.subscriptionRequests.set([]);
+        this.supportTickets.set([]);
         return;
       }
-      try {
-        const [storesResp, reqsResp] = await Promise.all([
-          fetch('/api/v1/merchant/stores', {
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch('/api/v1/merchant/subscription-requests', {
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
-        if (!storesResp.ok) {
-          this.myTenants.set([]);
-          this.subscriptionRequests.set([]);
-          return;
-        }
-        const data = (await storesResp.json()) as { stores?: Tenant[] };
-        const mine = (data.stores ?? []).map((s) => ({ ...s, storageSource: 'SERVER' as const }));
-        this.myTenants.set(mine);
-        const currentActive = this.activeTenant();
-        if (!currentActive && mine.length > 0) {
-          this.activeTenant.set(mine[0]);
-        } else if (currentActive) {
-          const refreshed = mine.find((t) => t.id === currentActive.id);
-          if (refreshed) this.activeTenant.set(refreshed);
-        }
-        if (reqsResp.ok) {
-          const rData = (await reqsResp.json()) as { subscriptionRequests?: SubscriptionRequest[] };
-          this.subscriptionRequests.set(rData.subscriptionRequests ?? []);
-        }
-      } catch {
-        this.myTenants.set([]);
-        this.subscriptionRequests.set([]);
+      const data = (await storesResp.json()) as { stores?: Tenant[] };
+      const mine = (data.stores ?? []).map((s) => ({ ...s, storageSource: 'SERVER' as const }));
+      this.myTenants.set(mine);
+      const currentActive = this.activeTenant();
+      if (!currentActive && mine.length > 0) {
+        this.activeTenant.set(mine[0]);
+      } else if (currentActive) {
+        const refreshed = mine.find((t) => t.id === currentActive.id);
+        if (refreshed) this.activeTenant.set(refreshed);
       }
+      if (reqsResp.ok) {
+        const rData = (await reqsResp.json()) as { subscriptionRequests?: SubscriptionRequest[] };
+        this.subscriptionRequests.set(rData.subscriptionRequests ?? []);
+      }
+      if (ticketsResp.ok) {
+        const tData = (await ticketsResp.json()) as { supportTickets?: SupportTicket[] };
+        this.supportTickets.set(tData.supportTickets ?? []);
+      }
+    } catch {
+      this.myTenants.set([]);
+      this.subscriptionRequests.set([]);
+      this.supportTickets.set([]);
+    }
+  }
+
+  async refreshUserContext(uid: string, isSuperAdmin: boolean): Promise<void> {
+    if (!this.fb.isFirebaseNativeAuth()) {
+      await this.loadServerMerchantContext();
       return;
     }
 
-    const owned = await this.fb.listDocs<Tenant>('tenants', where('ownerUid', '==', uid));
-    const staff = await this.fb.listDocs<Tenant>('tenants', where('staffUids', 'array-contains', uid));
-    const mergedMap = new Map<string, Tenant>();
-    for (const t of [...owned, ...staff]) {
-      mergedMap.set(t.id, { ...t, storageSource: 'FIRESTORE' });
-    }
-    const mine = Array.from(mergedMap.values());
-    this.myTenants.set(mine);
+    try {
+      const [owned, staff] = await Promise.all([
+        this.fb.listDocs<Tenant>('tenants', where('ownerUid', '==', uid)),
+        this.fb.listDocs<Tenant>('tenants', where('staffUids', 'array-contains', uid)),
+      ]);
+      const mergedMap = new Map<string, Tenant>();
+      for (const t of [...owned, ...staff]) {
+        mergedMap.set(t.id, { ...t, storageSource: 'FIRESTORE' });
+      }
+      const mine = Array.from(mergedMap.values());
+      this.myTenants.set(mine);
 
-    const currentActive = this.activeTenant();
-    if (!currentActive && mine.length > 0) {
-      this.activeTenant.set(mine[0]);
-    } else if (currentActive) {
-      const refreshed = mergedMap.get(currentActive.id);
-      if (refreshed) this.activeTenant.set(refreshed);
+      const currentActive = this.activeTenant();
+      if (!currentActive && mine.length > 0) {
+        this.activeTenant.set(mine[0]);
+      } else if (currentActive) {
+        const refreshed = mergedMap.get(currentActive.id);
+        if (refreshed) this.activeTenant.set(refreshed);
+      }
+    } catch (err) {
+      if (this.fb.isPermissionDeniedError(err)) {
+        const bridged = await this.fb.activateServerBridgeForFirebaseUser();
+        if (bridged && !isSuperAdmin) {
+          await this.loadServerMerchantContext();
+          return;
+        }
+        if (bridged && isSuperAdmin) {
+          await this.loadServerMerchantContext();
+        }
+      } else {
+        throw err;
+      }
     }
 
     if (isSuperAdmin) {
-      const fetchServerAdminData = async (): Promise<{
-        stores: Tenant[];
-        subscriptionRequests: SubscriptionRequest[];
-      }> => {
+      const fetchWithAdminToken = async <T>(path: string, fallback: T): Promise<T> => {
         try {
           let idToken = await this.fb.getFirebaseIdToken(false);
-          if (!idToken) return { stores: [], subscriptionRequests: [] };
-          let resp = await fetch('/api/v1/super-admin/tenants', {
+          if (!idToken) return fallback;
+          let resp = await fetch(path, {
             cache: 'no-store',
             headers: { Authorization: `Bearer ${idToken}` },
           });
           if (resp.status === 401 || resp.status === 403) {
             idToken = await this.fb.getFirebaseIdToken(true);
             if (idToken) {
-              resp = await fetch('/api/v1/super-admin/tenants', {
+              resp = await fetch(path, {
                 cache: 'no-store',
                 headers: { Authorization: `Bearer ${idToken}` },
               });
             }
           }
-          if (!resp.ok) return { stores: [], subscriptionRequests: [] };
-          const payload = (await resp.json()) as {
-            stores?: Tenant[];
-            subscriptionRequests?: SubscriptionRequest[];
-          };
-          return {
-            stores: (payload.stores ?? []).map((s) => ({ ...s, storageSource: 'SERVER' as const })),
-            subscriptionRequests: (payload.subscriptionRequests ?? []).map((req) => ({
-              ...req,
-              storageSource: 'SERVER' as const,
-            })),
-          };
+          if (!resp.ok) return fallback;
+          return (await resp.json()) as T;
         } catch {
-          return { stores: [], subscriptionRequests: [] };
+          return fallback;
         }
       };
-      const serverAdminPromise = fetchServerAdminData();
 
-      const [tenants, allReqs, allTickets, allPkgs, allFeats, allThemes, allBlocks, allTuts, allChgs, serverData] =
-        await Promise.all([
-          this.fb.listDocs<Tenant>('tenants'),
-          this.fb.listDocs<SubscriptionRequest>('subscriptionRequests'),
-          this.fb.listDocs<SupportTicket>('supportTickets'),
-          this.fb.listDocsFromServer<SubscriptionPackage>('packages'),
-          this.fb.listDocs<PlatformFeature>('features'),
-          this.fb.listDocs<ThemeTemplate>('themeTemplates'),
-          this.fb.listDocs<ThemeBlock>('themeBlocks'),
-          this.fb.listDocs<PlatformTutorial>('tutorials'),
-          this.fb.listDocs<PlatformChangelog>('changelogs'),
-          serverAdminPromise,
-        ]);
+      const serverTenantsPromise = fetchWithAdminToken<{
+        stores?: Tenant[];
+        subscriptionRequests?: SubscriptionRequest[];
+      }>('/api/v1/super-admin/tenants', { stores: [], subscriptionRequests: [] });
+
+      const serverTicketsPromise = fetchWithAdminToken<{ supportTickets?: SupportTicket[] }>(
+        '/api/v1/super-admin/support-tickets',
+        { supportTickets: [] },
+      );
+
+      const adminResults = await Promise.allSettled([
+        this.fb.listDocs<Tenant>('tenants'),
+        this.fb.listDocs<SubscriptionRequest>('subscriptionRequests'),
+        this.fb.listDocs<SupportTicket>('supportTickets'),
+        this.fb.listDocsFromServer<SubscriptionPackage>('packages'),
+        this.fb.listDocs<PlatformFeature>('features'),
+        this.fb.listDocs<ThemeTemplate>('themeTemplates'),
+        this.fb.listDocs<ThemeBlock>('themeBlocks'),
+        this.fb.listDocs<PlatformTutorial>('tutorials'),
+        this.fb.listDocs<PlatformChangelog>('changelogs'),
+        serverTenantsPromise,
+        serverTicketsPromise,
+        this.fetchServerPublicCatalog(),
+      ]);
+
+      const tenants = adminResults[0].status === 'fulfilled' ? adminResults[0].value : [];
+      const allReqs = adminResults[1].status === 'fulfilled' ? adminResults[1].value : [];
+      const allTickets = adminResults[2].status === 'fulfilled' ? adminResults[2].value : [];
+      const allPkgs = adminResults[3].status === 'fulfilled' ? adminResults[3].value : [];
+      const allFeats = adminResults[4].status === 'fulfilled' ? adminResults[4].value : [];
+      const allThemes = adminResults[5].status === 'fulfilled' ? adminResults[5].value : [];
+      const allBlocks = adminResults[6].status === 'fulfilled' ? adminResults[6].value : [];
+      const allTuts = adminResults[7].status === 'fulfilled' ? adminResults[7].value : [];
+      const allChgs = adminResults[8].status === 'fulfilled' ? adminResults[8].value : [];
+      const serverData =
+        adminResults[9].status === 'fulfilled'
+          ? adminResults[9].value
+          : { stores: [], subscriptionRequests: [] };
+      const serverTicketsData =
+        adminResults[10].status === 'fulfilled' ? adminResults[10].value : { supportTickets: [] };
+      const serverCatalog =
+        adminResults[11].status === 'fulfilled' ? adminResults[11].value : null;
 
       const combinedTenants = new Map<string, Tenant>();
       for (const t of tenants) {
         combinedTenants.set(t.id, { ...t, storageSource: 'FIRESTORE' });
       }
-      for (const st of serverData.stores) {
+      for (const st of serverData.stores ?? []) {
         if (!combinedTenants.has(st.id)) {
           combinedTenants.set(st.id, { ...st, storageSource: 'SERVER' });
         }
@@ -460,7 +732,7 @@ export class SaasStoreService {
       for (const req of allReqs) {
         combinedReqs.set(req.id, { ...req, storageSource: 'FIRESTORE' });
       }
-      for (const sReq of serverData.subscriptionRequests) {
+      for (const sReq of serverData.subscriptionRequests ?? []) {
         if (!combinedReqs.has(sReq.id)) {
           combinedReqs.set(sReq.id, { ...sReq, storageSource: 'SERVER' });
         }
@@ -472,20 +744,57 @@ export class SaasStoreService {
       });
       this.subscriptionRequests.set(sortedReqs);
 
-      this.supportTickets.set(allTickets);
-      if (allPkgs.length) this.packages.set([...allPkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-      if (allFeats.length) this.features.set([...allFeats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-      if (allThemes.length) this.themes.set(allThemes);
-      if (allBlocks.length) this.blocks.set(allBlocks);
-      if (allTuts.length) this.tutorials.set([...allTuts].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-      if (allChgs.length) this.changelogs.set([...allChgs].sort((a, b) => b.version.localeCompare(a.version)));
-    } else {
-      const [myReqs, myTickets] = await Promise.all([
-        this.fb.listDocs<SubscriptionRequest>('subscriptionRequests', where('requesterUid', '==', uid)),
-        this.fb.listDocs<SupportTicket>('supportTickets', where('authorUid', '==', uid)),
-      ]);
-      this.subscriptionRequests.set(myReqs);
-      this.supportTickets.set(myTickets);
+      const combinedTickets = new Map<string, SupportTicket>();
+      for (const tk of allTickets) {
+        combinedTickets.set(tk.id, { ...tk, storageSource: 'FIRESTORE' });
+      }
+      for (const stk of serverTicketsData.supportTickets ?? []) {
+        if (!combinedTickets.has(stk.id)) {
+          combinedTickets.set(stk.id, { ...stk, storageSource: 'SERVER' });
+        }
+      }
+      this.supportTickets.set(Array.from(combinedTickets.values()));
+
+      if (serverCatalog?.platformSettings) {
+        this.applyPlatformSettingsSnapshot(serverCatalog.platformSettings);
+      }
+
+      const mergedPkgs = mergeCatalogByTimestamp(allPkgs, serverCatalog?.packages ?? [], (p) => p.id);
+      if (mergedPkgs.length) {
+        this.packages.set([...mergedPkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+      const mergedFeats = mergeCatalogByTimestamp(allFeats, serverCatalog?.features ?? [], (f) => f.key);
+      if (mergedFeats.length) {
+        this.features.set([...mergedFeats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+      const mergedThemes = mergeCatalogByTimestamp(allThemes, serverCatalog?.themeTemplates ?? [], (t) => t.id);
+      if (mergedThemes.length) this.themes.set(mergedThemes);
+      const mergedBlocks = mergeCatalogByTimestamp(allBlocks, serverCatalog?.themeBlocks ?? [], (b) => b.id);
+      if (mergedBlocks.length) this.blocks.set(mergedBlocks);
+      const mergedFonts = mergeCatalogByTimestamp([], serverCatalog?.customFonts ?? [], (f) => f.id);
+      if (mergedFonts.length) this.customFonts.set(mergedFonts);
+      const mergedTuts = mergeCatalogByTimestamp(allTuts, serverCatalog?.tutorials ?? [], (t) => t.id);
+      if (mergedTuts.length) {
+        this.tutorials.set([...mergedTuts].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+      const mergedChgs = mergeCatalogByTimestamp(allChgs, serverCatalog?.changelogs ?? [], (c) => c.id);
+      if (mergedChgs.length) {
+        this.changelogs.set([...mergedChgs].sort((a, b) => b.version.localeCompare(a.version)));
+      }
+    } else if (this.fb.isFirebaseNativeAuth()) {
+      try {
+        const [myReqs, myTickets] = await Promise.all([
+          this.fb.listDocs<SubscriptionRequest>('subscriptionRequests', where('requesterUid', '==', uid)),
+          this.fb.listDocs<SupportTicket>('supportTickets', where('authorUid', '==', uid)),
+        ]);
+        this.subscriptionRequests.set(myReqs);
+        this.supportTickets.set(myTickets);
+      } catch (err) {
+        if (this.fb.isPermissionDeniedError(err)) {
+          await this.fb.activateServerBridgeForFirebaseUser();
+          await this.loadServerMerchantContext();
+        }
+      }
     }
   }
 
@@ -542,17 +851,30 @@ export class SaasStoreService {
       }
     }
 
-    const nativeAuth = this.fb.isFirebaseNativeAuth();
-    // Ensure unique slug
-    const existing = nativeAuth
-      ? await this.fb.listDocs<Tenant>('tenants', where('slug', '==', slug))
-      : this.myTenants().filter((t) => t.slug === slug);
-    const uniqueSlug = existing.length ? `${slug}-${Date.now().toString().slice(-4)}` : slug;
+    let slugTaken = false;
+    if (this.fb.isFirebaseNativeAuth()) {
+      try {
+        const existingDoc = await this.fb.getDocData<Tenant>('tenants', `store_${slug}`);
+        slugTaken = Boolean(existingDoc);
+      } catch (err) {
+        if (this.fb.isPermissionDeniedError(err)) {
+          await this.fb.activateServerBridgeForFirebaseUser();
+          slugTaken = this.myTenants().some((t) => t.slug === slug);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      slugTaken = this.myTenants().some((t) => t.slug === slug);
+    }
+
+    const uniqueSlug = slugTaken ? `${slug}-${Date.now().toString().slice(-4)}` : slug;
     const tenantId = `store_${uniqueSlug}`;
 
     const trialDuration = this.trialDays();
     const trialExpiresAtIso = new Date(Date.now() + trialDuration * 86_400_000).toISOString();
-    const tenantPayload: Record<string, unknown> = {
+    const nowIso = new Date().toISOString();
+    const baseTenantPayload: Record<string, unknown> = {
       id: tenantId,
       name: params.storeName.trim().slice(0, 80),
       slug: uniqueSlug,
@@ -633,11 +955,9 @@ export class SaasStoreService {
         socialLoginFacebookAppId: '',
       },
       active: eligibleForFreeTrial,
-      createdAt: nativeAuth ? this.fb.serverTime() : new Date().toISOString(),
-      updatedAt: nativeAuth ? this.fb.serverTime() : new Date().toISOString(),
     };
 
-    if (!nativeAuth) {
+    const provisionViaServer = async (): Promise<Tenant> => {
       const token = this.fb.authBearerToken();
       if (!token) {
         throw new Error('Session expired. Please sign in again.');
@@ -649,7 +969,12 @@ export class SaasStoreService {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          tenant: tenantPayload,
+          tenant: {
+            ...baseTenantPayload,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          seedSampleCatalog: params.seedSampleCatalog,
           subscriptionMode: eligibleForFreeTrial ? 'TRIAL' : 'PAID_PENDING',
         }),
       });
@@ -675,92 +1000,115 @@ export class SaasStoreService {
         });
       }
       return createdStore;
+    };
+
+    if (!this.fb.isFirebaseNativeAuth()) {
+      return provisionViaServer();
     }
 
-    await this.fb.setDocData('tenants', tenantId, tenantPayload, OperationType.CREATE);
-
-    // Owner member record
-    await this.fb.setDocData(
-      `tenants/${tenantId}/members`,
-      user.uid,
-      {
-        uid: user.uid,
-        tenantId,
-        ownerUid: user.uid,
-        displayName: (user.displayName || params.storeName).slice(0, 80),
-        email: user.email,
-        role: 'OWNER',
-        status: 'ACTIVE',
-        createdAt: this.fb.serverTime(),
-        updatedAt: this.fb.serverTime(),
-      },
-      OperationType.CREATE,
-    );
-
-    // Isolated secrets sub-doc
-    await this.fb.setDocData(
-      `tenants/${tenantId}/private`,
-      'secrets',
-      {
-        tenantId,
-        ownerUid: user.uid,
-        ownerEmail: user.email,
-        ownerPhone: params.ownerPhone || '',
-        fraudApiKey: '',
-        steadfastApiKey: '',
-        steadfastSecretKey: '',
-        pathaoClientId: '',
-        pathaoClientSecret: '',
-        bkashAppKey: '',
-        bkashAppSecret: '',
-        nagadMerchantId: '',
-        sslcommerzStoreId: '',
-        smsApiKey: '',
-        smsSenderId: '',
-        metaCapiAccessToken: '',
-        metaTestEventCode: '',
-        updatedAt: this.fb.serverTime(),
-      },
-      OperationType.CREATE,
-    );
-
-    if (params.seedSampleCatalog) {
-      await this.seedInitialStoreCatalog(tenantId, user.uid);
-    }
-
-    if (!eligibleForFreeTrial && params.payment) {
-      const subId = `sub_${Date.now()}`;
+    try {
       await this.fb.setDocData(
-        'subscriptionRequests',
-        subId,
+        'tenants',
+        tenantId,
         {
-          id: subId,
-          tenantId,
-          tenantName: params.storeName.trim().slice(0, 80),
-          requesterUid: user.uid,
-          requestType: 'PACKAGE_UPGRADE',
-          targetKey: resolvedPackageId,
-          targetLabel: `${pkg?.name ?? resolvedPackageId} (${cycleMonths}m)`,
-          amountBdt: cyclePricing.totalBdt,
-          paymentMethod: params.payment.paymentMethod,
-          trxId: params.payment.trxId.trim(),
-          senderPhone: params.payment.senderPhone.trim(),
-          billingCycleMonths: cycleMonths,
-          status: 'PENDING_REVIEW',
+          ...baseTenantPayload,
           createdAt: this.fb.serverTime(),
           updatedAt: this.fb.serverTime(),
         },
         OperationType.CREATE,
       );
-    }
 
-    await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
-    const created = this.myTenants().find((t) => t.id === tenantId);
-    if (created) {
-      this.activeTenant.set(created);
-      return created;
+      // Owner member record
+      await this.fb.setDocData(
+        `tenants/${tenantId}/members`,
+        user.uid,
+        {
+          uid: user.uid,
+          tenantId,
+          ownerUid: user.uid,
+          displayName: (user.displayName || params.storeName).slice(0, 80),
+          email: user.email,
+          role: 'OWNER',
+          status: 'ACTIVE',
+          createdAt: this.fb.serverTime(),
+          updatedAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+
+      // Isolated secrets sub-doc
+      await this.fb.setDocData(
+        `tenants/${tenantId}/private`,
+        'secrets',
+        {
+          tenantId,
+          ownerUid: user.uid,
+          ownerEmail: user.email,
+          ownerPhone: params.ownerPhone || '',
+          fraudApiKey: '',
+          steadfastApiKey: '',
+          steadfastSecretKey: '',
+          pathaoClientId: '',
+          pathaoClientSecret: '',
+          bkashAppKey: '',
+          bkashAppSecret: '',
+          nagadMerchantId: '',
+          sslcommerzStoreId: '',
+          smsApiKey: '',
+          smsSenderId: '',
+          metaCapiAccessToken: '',
+          metaTestEventCode: '',
+          updatedAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+
+      if (params.seedSampleCatalog) {
+        await this.seedInitialStoreCatalog(tenantId, user.uid);
+      }
+
+      if (!eligibleForFreeTrial && params.payment) {
+        const subId = `sub_${Date.now()}`;
+        await this.fb.setDocData(
+          'subscriptionRequests',
+          subId,
+          {
+            id: subId,
+            tenantId,
+            tenantName: params.storeName.trim().slice(0, 80),
+            requesterUid: user.uid,
+            requestType: 'PACKAGE_UPGRADE',
+            targetKey: resolvedPackageId,
+            targetLabel: `${pkg?.name ?? resolvedPackageId} (${cycleMonths}m)`,
+            amountBdt: cyclePricing.totalBdt,
+            paymentMethod: params.payment.paymentMethod,
+            trxId: params.payment.trxId.trim(),
+            senderPhone: params.payment.senderPhone.trim(),
+            billingCycleMonths: cycleMonths,
+            status: 'PENDING_REVIEW',
+            createdAt: this.fb.serverTime(),
+            updatedAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        );
+      }
+
+      await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+      const created = this.myTenants().find((t) => t.id === tenantId);
+      if (created) {
+        this.activeTenant.set(created);
+        return created;
+      }
+      throw new Error('Store provisioned, reload to inspect.');
+    } catch (err) {
+      if (this.fb.isPermissionDeniedError(err)) {
+        const bridged = await this.fb.activateServerBridgeForFirebaseUser();
+        if (bridged) {
+          return provisionViaServer();
+        }
+      }
+      throw err;
     }
-    throw new Error('Store provisioned, reload to inspect.');
   }
 
   async submitSubscriptionRequest(params: {
@@ -784,7 +1132,7 @@ export class SaasStoreService {
         ? Math.floor(params.billingCycleMonths)
         : undefined;
 
-    if (!this.fb.isFirebaseNativeAuth() || params.tenant.storageSource === 'SERVER') {
+    const postServerSubRequest = async (): Promise<void> => {
       const token = this.fb.authBearerToken();
       if (!token) throw new Error('Session expired. Please sign in again.');
       const resp = await fetch('/api/v1/merchant/subscription-requests', {
@@ -810,33 +1158,48 @@ export class SaasStoreService {
         throw new Error(data.error || 'Unable to submit subscription payment.');
       }
       this.subscriptionRequests.update((list) => [data.request!, ...list]);
+    };
+
+    if (!this.fb.isFirebaseNativeAuth() || params.tenant.storageSource === 'SERVER') {
+      await postServerSubRequest();
       return;
     }
 
     const subId = `sub_${Date.now()}`;
-    await this.fb.setDocData(
-      'subscriptionRequests',
-      subId,
-      {
-        id: subId,
-        tenantId: params.tenant.id,
-        tenantName: params.tenant.name,
-        requesterUid: user.uid,
-        requestType: params.requestType,
-        targetKey: params.targetKey,
-        targetLabel: params.targetLabel,
-        amountBdt: params.amountBdt,
-        paymentMethod: params.paymentMethod,
-        trxId: params.trxId.trim(),
-        senderPhone: params.senderPhone.trim(),
-        ...(safeCycleMonths ? { billingCycleMonths: safeCycleMonths } : {}),
-        status: 'PENDING_REVIEW',
-        createdAt: this.fb.serverTime(),
-        updatedAt: this.fb.serverTime(),
-      },
-      OperationType.CREATE,
-    );
-    await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+    try {
+      await this.fb.setDocData(
+        'subscriptionRequests',
+        subId,
+        {
+          id: subId,
+          tenantId: params.tenant.id,
+          tenantName: params.tenant.name,
+          requesterUid: user.uid,
+          requestType: params.requestType,
+          targetKey: params.targetKey,
+          targetLabel: params.targetLabel,
+          amountBdt: params.amountBdt,
+          paymentMethod: params.paymentMethod,
+          trxId: params.trxId.trim(),
+          senderPhone: params.senderPhone.trim(),
+          ...(safeCycleMonths ? { billingCycleMonths: safeCycleMonths } : {}),
+          status: 'PENDING_REVIEW',
+          createdAt: this.fb.serverTime(),
+          updatedAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+      await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
+    } catch (err) {
+      if (this.fb.isPermissionDeniedError(err)) {
+        const bridged = await this.fb.activateServerBridgeForFirebaseUser();
+        if (bridged) {
+          await postServerSubRequest();
+          return;
+        }
+      }
+      throw err;
+    }
   }
 
   async seedInitialStoreCatalog(tenantId: string, ownerUid: string): Promise<void> {
@@ -1125,250 +1488,68 @@ export class SaasStoreService {
         gracePeriodDays: 2,
       };
 
-      const existingSettings = await this.fb.getDocDataFromServer<PlatformSettings>('platformSettings', 'global');
-      await this.fb.setDocData('platformSettings', 'global', {
+      const currentSettings = this.platformSettings();
+      const mergedSettingsPayload = {
         id: 'global',
-        brandName: (existingSettings?.brandName?.trim() || defaultSettings.brandName).slice(0, 80),
-        tagline: (existingSettings?.tagline?.trim() || defaultSettings.tagline).slice(0, 180),
-        heroTitle: (existingSettings?.heroTitle?.trim() || defaultSettings.heroTitle).slice(0, 160),
-        heroSubtitle: (existingSettings?.heroSubtitle?.trim() || defaultSettings.heroSubtitle).slice(0, 360),
-        heroCtaText: (existingSettings?.heroCtaText?.trim() || defaultSettings.heroCtaText).slice(0, 48),
-        adminVersion: (existingSettings?.adminVersion?.trim() || defaultSettings.adminVersion).slice(0, 24),
-        lastUpdatedLabel: (existingSettings?.lastUpdatedLabel?.trim() || defaultSettings.lastUpdatedLabel).slice(0, 32),
-        platformEnFontId: (existingSettings?.platformEnFontId || defaultSettings.platformEnFontId).slice(0, 64),
-        platformBnFontId: (existingSettings?.platformBnFontId || defaultSettings.platformBnFontId).slice(0, 64),
-        platformEnFontFamily: (existingSettings?.platformEnFontFamily || defaultSettings.platformEnFontFamily).slice(0, 120),
-        platformBnFontFamily: (existingSettings?.platformBnFontFamily || defaultSettings.platformBnFontFamily).slice(0, 120),
-        platformEnFontUrl: (existingSettings?.platformEnFontUrl ?? defaultSettings.platformEnFontUrl).slice(0, 320),
-        platformBnFontUrl: (existingSettings?.platformBnFontUrl ?? defaultSettings.platformBnFontUrl).slice(0, 320),
-        primaryColor: (existingSettings?.primaryColor?.trim() || defaultSettings.primaryColor).slice(0, 24),
-        accentColor: (existingSettings?.accentColor?.trim() || defaultSettings.accentColor).slice(0, 24),
+        brandName: (currentSettings?.brandName?.trim() || defaultSettings.brandName).slice(0, 80),
+        tagline: (currentSettings?.tagline?.trim() || defaultSettings.tagline).slice(0, 180),
+        heroTitle: (currentSettings?.heroTitle?.trim() || defaultSettings.heroTitle).slice(0, 160),
+        heroSubtitle: (currentSettings?.heroSubtitle?.trim() || defaultSettings.heroSubtitle).slice(0, 360),
+        heroCtaText: (currentSettings?.heroCtaText?.trim() || defaultSettings.heroCtaText).slice(0, 48),
+        adminVersion: (currentSettings?.adminVersion?.trim() || defaultSettings.adminVersion).slice(0, 24),
+        lastUpdatedLabel: (currentSettings?.lastUpdatedLabel?.trim() || defaultSettings.lastUpdatedLabel).slice(0, 32),
+        platformEnFontId: (currentSettings?.platformEnFontId || defaultSettings.platformEnFontId).slice(0, 64),
+        platformBnFontId: (currentSettings?.platformBnFontId || defaultSettings.platformBnFontId).slice(0, 64),
+        platformEnFontFamily: (currentSettings?.platformEnFontFamily || defaultSettings.platformEnFontFamily).slice(0, 120),
+        platformBnFontFamily: (currentSettings?.platformBnFontFamily || defaultSettings.platformBnFontFamily).slice(0, 120),
+        platformEnFontUrl: (currentSettings?.platformEnFontUrl ?? defaultSettings.platformEnFontUrl).slice(0, 320),
+        platformBnFontUrl: (currentSettings?.platformBnFontUrl ?? defaultSettings.platformBnFontUrl).slice(0, 320),
+        primaryColor: (currentSettings?.primaryColor?.trim() || defaultSettings.primaryColor).slice(0, 24),
+        accentColor: (currentSettings?.accentColor?.trim() || defaultSettings.accentColor).slice(0, 24),
         menuActiveColor: (
-          existingSettings?.menuActiveColor?.trim() ||
-          existingSettings?.primaryColor?.trim() ||
+          currentSettings?.menuActiveColor?.trim() ||
+          currentSettings?.primaryColor?.trim() ||
           defaultSettings.menuActiveColor
         ).slice(0, 24),
         menuBorderRadiusPx:
-          typeof existingSettings?.menuBorderRadiusPx === 'number' &&
-          Number.isFinite(existingSettings.menuBorderRadiusPx) &&
-          existingSettings.menuBorderRadiusPx >= 0 &&
-          existingSettings.menuBorderRadiusPx <= 999
-            ? existingSettings.menuBorderRadiusPx
+          typeof currentSettings?.menuBorderRadiusPx === 'number' &&
+          Number.isFinite(currentSettings.menuBorderRadiusPx) &&
+          currentSettings.menuBorderRadiusPx >= 0 &&
+          currentSettings.menuBorderRadiusPx <= 999
+            ? currentSettings.menuBorderRadiusPx
             : defaultSettings.menuBorderRadiusPx,
         buttonEffectEnabled:
-          typeof existingSettings?.buttonEffectEnabled === 'boolean'
-            ? existingSettings.buttonEffectEnabled
+          typeof currentSettings?.buttonEffectEnabled === 'boolean'
+            ? currentSettings.buttonEffectEnabled
             : defaultSettings.buttonEffectEnabled,
-        buttonEffectStyle: existingSettings?.buttonEffectStyle || defaultSettings.buttonEffectStyle,
-        manualBkashNumber: (existingSettings?.manualBkashNumber ?? defaultSettings.manualBkashNumber).slice(0, 32),
-        manualNagadNumber: (existingSettings?.manualNagadNumber ?? defaultSettings.manualNagadNumber).slice(0, 32),
-        supportWhatsapp: (existingSettings?.supportWhatsapp ?? defaultSettings.supportWhatsapp).slice(0, 32),
+        buttonEffectStyle: currentSettings?.buttonEffectStyle || defaultSettings.buttonEffectStyle,
+        manualBkashNumber: (currentSettings?.manualBkashNumber ?? defaultSettings.manualBkashNumber).slice(0, 32),
+        manualNagadNumber: (currentSettings?.manualNagadNumber ?? defaultSettings.manualNagadNumber).slice(0, 32),
+        supportWhatsapp: (currentSettings?.supportWhatsapp ?? defaultSettings.supportWhatsapp).slice(0, 32),
         freeTrialEnabled:
-          typeof existingSettings?.freeTrialEnabled === 'boolean'
-            ? existingSettings.freeTrialEnabled
+          typeof currentSettings?.freeTrialEnabled === 'boolean'
+            ? currentSettings.freeTrialEnabled
             : defaultSettings.freeTrialEnabled,
-        trialPackageId: (existingSettings?.trialPackageId?.trim() || defaultSettings.trialPackageId).slice(0, 64),
+        trialPackageId: (currentSettings?.trialPackageId?.trim() || defaultSettings.trialPackageId).slice(0, 64),
         trialDays:
-          typeof existingSettings?.trialDays === 'number' &&
-          existingSettings.trialDays >= 1 &&
-          existingSettings.trialDays <= 90
-            ? existingSettings.trialDays
+          typeof currentSettings?.trialDays === 'number' &&
+          currentSettings.trialDays >= 1 &&
+          currentSettings.trialDays <= 90
+            ? currentSettings.trialDays
             : defaultSettings.trialDays,
         gracePeriodEnabled:
-          typeof existingSettings?.gracePeriodEnabled === 'boolean'
-            ? existingSettings.gracePeriodEnabled
+          typeof currentSettings?.gracePeriodEnabled === 'boolean'
+            ? currentSettings.gracePeriodEnabled
             : defaultSettings.gracePeriodEnabled,
         gracePeriodDays:
-          typeof existingSettings?.gracePeriodDays === 'number' &&
-          existingSettings.gracePeriodDays >= 0 &&
-          existingSettings.gracePeriodDays <= 30
-            ? existingSettings.gracePeriodDays
+          typeof currentSettings?.gracePeriodDays === 'number' &&
+          currentSettings.gracePeriodDays >= 0 &&
+          currentSettings.gracePeriodDays <= 30
+            ? currentSettings.gracePeriodDays
             : defaultSettings.gracePeriodDays,
-        updatedAt: this.fb.serverTime(),
-      });
+      };
 
-      const packages: Omit<SubscriptionPackage, 'createdAt' | 'updatedAt'>[] = [
-        {
-          id: 'starter',
-          name: 'Starter Store',
-          nameBn: 'নবযাত্রা প্যাক',
-          icon: 'rocket_launch',
-          audience: 'For early-stage F-commerce & boutique sellers',
-          monthlyPriceBdt: 499,
-          yearlyPriceBdt: 4990,
-          productLimit: 100,
-          monthlyOrderLimit: 500,
-          staffLimit: 2,
-          featureKeys: [
-            'delivery_charge',
-            'order_settings',
-            'product_settings',
-            'currency_country',
-            'invoice_customizer',
-            'chat_manage',
-          ],
-          isPopular: false,
-          sortOrder: 1,
-          buttonColorMode: 'GRADIENT',
-          buttonColorStart: '#032679',
-          buttonColorEnd: '#f37700',
-          buttonBorderColor: '#fb923c',
-          buttonBorderRadiusPx: 14,
-          buttonEffectEnabled: true,
-          buttonEffectStyle: 'RISING_BUBBLES',
-          active: true,
-        },
-        {
-          id: 'growth',
-          name: 'Growth Commerce',
-          nameBn: 'সমৃদ্ধি প্যাক',
-          icon: 'workspace_premium',
-          audience: 'For scaling D2C brands running Meta Ads & Courier',
-          monthlyPriceBdt: 1299,
-          yearlyPriceBdt: 12990,
-          productLimit: 1500,
-          monthlyOrderLimit: 5000,
-          staffLimit: 6,
-          featureKeys: [
-            'delivery_charge',
-            'order_settings',
-            'product_settings',
-            'currency_country',
-            'invoice_customizer',
-            'chat_manage',
-            'live_fraud_checker',
-            'fraud_ip_blocker',
-            'courier_sync',
-            'payment_gateways',
-            'advance_payment',
-            'sms_gateway',
-            'meta_pixel_isolate',
-            'facebook_catalog',
-            'manage_offers',
-            'product_reviews',
-            'landing_page_builder',
-            'custom_fonts',
-          ],
-          isPopular: true,
-          sortOrder: 2,
-          buttonColorMode: 'GRADIENT',
-          buttonColorStart: '#5b21b6',
-          buttonColorEnd: '#d946ef',
-          buttonBorderColor: '#c084fc',
-          buttonBorderRadiusPx: 14,
-          buttonEffectEnabled: true,
-          buttonEffectStyle: 'RISING_BUBBLES',
-          active: true,
-        },
-        {
-          id: 'enterprise',
-          name: 'Enterprise OS',
-          nameBn: 'দিগন্ত প্যাক',
-          icon: 'diamond',
-          audience: 'For high-volume brands with custom domains & ERP',
-          monthlyPriceBdt: 2999,
-          yearlyPriceBdt: 29990,
-          productLimit: 25000,
-          monthlyOrderLimit: 100000,
-          staffLimit: 10,
-          buttonColorMode: 'GRADIENT',
-          buttonColorStart: '#0c4a6e',
-          buttonColorEnd: '#0d9488',
-          buttonBorderColor: '#38bdf8',
-          buttonBorderRadiusPx: 14,
-          buttonEffectEnabled: true,
-          buttonEffectStyle: 'RISING_BUBBLES',
-          featureKeys: [
-            'delivery_charge',
-            'order_settings',
-            'product_settings',
-            'currency_country',
-            'invoice_customizer',
-            'chat_manage',
-            'live_fraud_checker',
-            'fraud_ip_blocker',
-            'courier_sync',
-            'payment_gateways',
-            'advance_payment',
-            'sms_gateway',
-            'meta_pixel_isolate',
-            'facebook_catalog',
-            'manage_offers',
-            'product_reviews',
-            'landing_page_builder',
-            'custom_fonts',
-            'custom_domain',
-            'plug_play_themes',
-            'tiktok_pixel',
-            'gtm_datalayer',
-            'social_login',
-            'google_console',
-            'accounts_erp_v2',
-            'staff_management_office',
-          ],
-          isPopular: false,
-          sortOrder: 3,
-          active: true,
-        },
-      ];
-
-      for (const pkg of packages) {
-        const existingPkg = await this.fb.getDocDataFromServer<SubscriptionPackage>('packages', pkg.id);
-        if (existingPkg) {
-          // Non-destructive sync: preserve all Super Admin customized pricing, names, features,
-          // and per-package button colors / corner roundness / animation styles.
-          const mergedPkg: Record<string, unknown> = {
-            name: existingPkg.name || pkg.name,
-            nameBn: existingPkg.nameBn || pkg.nameBn,
-            icon: existingPkg.icon || pkg.icon,
-            audience: existingPkg.audience || pkg.audience,
-            monthlyPriceBdt:
-              typeof existingPkg.monthlyPriceBdt === 'number' ? existingPkg.monthlyPriceBdt : pkg.monthlyPriceBdt,
-            yearlyPriceBdt:
-              typeof existingPkg.yearlyPriceBdt === 'number' ? existingPkg.yearlyPriceBdt : pkg.yearlyPriceBdt,
-            productLimit:
-              typeof existingPkg.productLimit === 'number' ? existingPkg.productLimit : pkg.productLimit,
-            monthlyOrderLimit:
-              typeof existingPkg.monthlyOrderLimit === 'number'
-                ? existingPkg.monthlyOrderLimit
-                : pkg.monthlyOrderLimit,
-            staffLimit: typeof existingPkg.staffLimit === 'number' ? existingPkg.staffLimit : pkg.staffLimit,
-            featureKeys:
-              Array.isArray(existingPkg.featureKeys) && existingPkg.featureKeys.length > 0
-                ? existingPkg.featureKeys
-                : pkg.featureKeys,
-            isPopular: typeof existingPkg.isPopular === 'boolean' ? existingPkg.isPopular : pkg.isPopular,
-            sortOrder: typeof existingPkg.sortOrder === 'number' ? existingPkg.sortOrder : pkg.sortOrder,
-            buttonColorMode: existingPkg.buttonColorMode || pkg.buttonColorMode,
-            buttonColorStart: existingPkg.buttonColorStart || pkg.buttonColorStart,
-            buttonColorEnd: existingPkg.buttonColorEnd || pkg.buttonColorEnd,
-            buttonBorderColor: existingPkg.buttonBorderColor || pkg.buttonBorderColor,
-            buttonBorderRadiusPx:
-              typeof existingPkg.buttonBorderRadiusPx === 'number' && Number.isFinite(existingPkg.buttonBorderRadiusPx)
-                ? existingPkg.buttonBorderRadiusPx
-                : pkg.buttonBorderRadiusPx,
-            buttonEffectEnabled:
-              typeof existingPkg.buttonEffectEnabled === 'boolean'
-                ? existingPkg.buttonEffectEnabled
-                : pkg.buttonEffectEnabled,
-            buttonEffectStyle: existingPkg.buttonEffectStyle || pkg.buttonEffectStyle,
-            active: typeof existingPkg.active === 'boolean' ? existingPkg.active : pkg.active,
-            updatedAt: this.fb.serverTime(),
-          };
-          await this.fb.updateDocData('packages', pkg.id, mergedPkg);
-        } else {
-          await this.fb.setDocData(
-            'packages',
-            pkg.id,
-            {
-              ...pkg,
-              createdAt: this.fb.serverTime(),
-              updatedAt: this.fb.serverTime(),
-            },
-            OperationType.CREATE,
-          );
-        }
-      }
+      const packages: Omit<SubscriptionPackage, 'createdAt' | 'updatedAt'>[] = DEFAULT_STARTER_PACKAGES;
 
       const features: Omit<PlatformFeature, 'updatedAt'>[] = [
         {
@@ -1711,46 +1892,25 @@ export class SaasStoreService {
         },
       ];
 
-      for (const f of features) {
-        await this.fb.setDocData('features', f.key, {
-          ...f,
-          updatedAt: this.fb.serverTime(),
-        });
-      }
-
-      // 16 Plug & Play Storefront Blocks (3-4 variants per slot)
       const blocks: Omit<ThemeBlock, 'updatedAt'>[] = [
-        // Headers (3)
         { id: 'header_minimal', slot: 'HEADER', variantKey: 'minimal', name: 'Clean 3-Zone Header', description: 'Wordmark + category nav + cart trigger', tier: 'FREE', unlockPriceBdt: 0, active: true },
         { id: 'header_centered', slot: 'HEADER', variantKey: 'centered', name: 'Centered Luxury Header', description: 'Top announcement bar + centered brand mark', tier: 'PACKAGE', unlockPriceBdt: 300, active: true },
         { id: 'header_search_bar', slot: 'HEADER', variantKey: 'search_bar', name: 'Marketplace Search Header', description: 'Prominent live search input + category bar', tier: 'PREMIUM', unlockPriceBdt: 499, active: true },
-        // Sliders (3)
         { id: 'slider_split', slot: 'SLIDER', variantKey: 'split', name: 'Editorial Split Banner', description: 'Balanced 2-column headline + studio photography', tier: 'FREE', unlockPriceBdt: 0, active: true },
         { id: 'slider_full_bleed', slot: 'SLIDER', variantKey: 'full_bleed', name: 'Full-Width Lookbook Hero', description: 'Full-width photographic hero with contrast scrim', tier: 'PACKAGE', unlockPriceBdt: 350, active: true },
         { id: 'slider_compact_promo', slot: 'SLIDER', variantKey: 'compact_promo', name: 'Catalog Strip + Promo Hero', description: 'High-velocity promo banner tailored for Eid sales', tier: 'PREMIUM', unlockPriceBdt: 450, active: true },
-        // Categories (3)
         { id: 'cat_grid_4', slot: 'CATEGORY', variantKey: 'grid_4', name: '4-Column Editorial Grid', description: 'Clean square category tiles with item counts', tier: 'FREE', unlockPriceBdt: 0, active: true },
         { id: 'cat_horizontal_strip', slot: 'CATEGORY', variantKey: 'strip', name: 'Thumb-Scroll Category Strip', description: 'Mobile-first horizontal category strip', tier: 'PACKAGE', unlockPriceBdt: 250, active: true },
         { id: 'cat_bento_featured', slot: 'CATEGORY', variantKey: 'bento', name: 'Asymmetric Bento Showcase', description: 'Highlight flagship collection alongside secondary categories', tier: 'PREMIUM', unlockPriceBdt: 450, active: true },
-        // Product Cards (4)
         { id: 'card_studio', slot: 'PRODUCT_CARD', variantKey: 'studio', name: 'Minimal Studio Card', description: '1:1 studio image + title + ৳ price + Quick Order', tier: 'FREE', unlockPriceBdt: 0, active: true },
         { id: 'card_quick_cod', slot: 'PRODUCT_CARD', variantKey: 'quick_cod', name: 'Fast COD Dual-Action Card', description: 'Add to Cart + Direct 1-Tap Order Now CTA', tier: 'PACKAGE', unlockPriceBdt: 350, active: true },
         { id: 'card_swatches', slot: 'PRODUCT_CARD', variantKey: 'swatches', name: 'Variant Swatch Card', description: 'Inline size/color selector on catalog grid', tier: 'PREMIUM', unlockPriceBdt: 499, active: true },
         { id: 'card_compact_dense', slot: 'PRODUCT_CARD', variantKey: 'compact', name: 'High-Density Grid Card', description: 'Fits 4-across desktop & 2-across mobile with discount %', tier: 'FREE', unlockPriceBdt: 0, active: true },
-        // Footers (3)
         { id: 'footer_clean', slot: 'FOOTER', variantKey: 'clean', name: 'Minimalist Store Footer', description: 'Store policies, hotline & clean copyright', tier: 'FREE', unlockPriceBdt: 0, active: true },
         { id: 'footer_4col', slot: 'FOOTER', variantKey: 'columns_4', name: '4-Column Merchant Footer', description: 'Collections, Courier Partners, Support & Address', tier: 'PACKAGE', unlockPriceBdt: 250, active: true },
         { id: 'footer_newsletter', slot: 'FOOTER', variantKey: 'trust_bar', name: 'Trust-Badge & Desk Footer', description: 'bKash/Nagad/Steadfast verification strip + WhatsApp desk', tier: 'PREMIUM', unlockPriceBdt: 399, active: true },
       ];
 
-      for (const b of blocks) {
-        await this.fb.setDocData('themeBlocks', b.id, {
-          ...b,
-          updatedAt: this.fb.serverTime(),
-        });
-      }
-
-      // 2 Ready-Made Themes
       const themes: Omit<ThemeTemplate, 'updatedAt'>[] = [
         {
           id: 'theme_dhaka_minimal',
@@ -1782,44 +1942,177 @@ export class SaasStoreService {
         },
       ];
 
-      for (const t of themes) {
-        await this.fb.setDocData('themeTemplates', t.id, {
-          ...t,
+      try {
+        const existingSettings = await this.fb.getDocDataFromServer<PlatformSettings>('platformSettings', 'global');
+        await this.fb.setDocData('platformSettings', 'global', {
+          ...mergedSettingsPayload,
+          brandName: (existingSettings?.brandName?.trim() || mergedSettingsPayload.brandName).slice(0, 80),
+          tagline: (existingSettings?.tagline?.trim() || mergedSettingsPayload.tagline).slice(0, 180),
+          heroTitle: (existingSettings?.heroTitle?.trim() || mergedSettingsPayload.heroTitle).slice(0, 160),
+          heroSubtitle: (existingSettings?.heroSubtitle?.trim() || mergedSettingsPayload.heroSubtitle).slice(0, 360),
+          heroCtaText: (existingSettings?.heroCtaText?.trim() || mergedSettingsPayload.heroCtaText).slice(0, 48),
+          adminVersion: (existingSettings?.adminVersion?.trim() || mergedSettingsPayload.adminVersion).slice(0, 24),
+          lastUpdatedLabel: (existingSettings?.lastUpdatedLabel?.trim() || mergedSettingsPayload.lastUpdatedLabel).slice(0, 32),
+          primaryColor: (existingSettings?.primaryColor?.trim() || mergedSettingsPayload.primaryColor).slice(0, 24),
+          accentColor: (existingSettings?.accentColor?.trim() || mergedSettingsPayload.accentColor).slice(0, 24),
+          menuActiveColor: (
+            existingSettings?.menuActiveColor?.trim() ||
+            existingSettings?.primaryColor?.trim() ||
+            mergedSettingsPayload.menuActiveColor
+          ).slice(0, 24),
           updatedAt: this.fb.serverTime(),
         });
-      }
 
-      for (const font of PRESET_FONTS) {
-        const existingFont = await this.fb.getDocData<CustomFont>('customFonts', font.id);
-        if (existingFont) {
-          await this.fb.updateDocData('customFonts', font.id, {
-            ...font,
-          });
-        } else {
-          await this.fb.setDocData(
-            'customFonts',
-            font.id,
-            {
-              ...font,
-              createdAt: this.fb.serverTime(),
-            },
-            OperationType.CREATE,
-          );
+        for (const pkg of packages) {
+          const existingPkg = await this.fb.getDocDataFromServer<SubscriptionPackage>('packages', pkg.id);
+          if (existingPkg) {
+            const mergedPkg: Record<string, unknown> = {
+              name: existingPkg.name || pkg.name,
+              nameBn: existingPkg.nameBn || pkg.nameBn,
+              icon: existingPkg.icon || pkg.icon,
+              audience: existingPkg.audience || pkg.audience,
+              monthlyPriceBdt:
+                typeof existingPkg.monthlyPriceBdt === 'number' ? existingPkg.monthlyPriceBdt : pkg.monthlyPriceBdt,
+              yearlyPriceBdt:
+                typeof existingPkg.yearlyPriceBdt === 'number' ? existingPkg.yearlyPriceBdt : pkg.yearlyPriceBdt,
+              productLimit:
+                typeof existingPkg.productLimit === 'number' ? existingPkg.productLimit : pkg.productLimit,
+              monthlyOrderLimit:
+                typeof existingPkg.monthlyOrderLimit === 'number'
+                  ? existingPkg.monthlyOrderLimit
+                  : pkg.monthlyOrderLimit,
+              staffLimit: typeof existingPkg.staffLimit === 'number' ? existingPkg.staffLimit : pkg.staffLimit,
+              featureKeys:
+                Array.isArray(existingPkg.featureKeys) && existingPkg.featureKeys.length > 0
+                  ? existingPkg.featureKeys
+                  : pkg.featureKeys,
+              isPopular: typeof existingPkg.isPopular === 'boolean' ? existingPkg.isPopular : pkg.isPopular,
+              sortOrder: typeof existingPkg.sortOrder === 'number' ? existingPkg.sortOrder : pkg.sortOrder,
+              buttonColorMode: existingPkg.buttonColorMode || pkg.buttonColorMode,
+              buttonColorStart: existingPkg.buttonColorStart || pkg.buttonColorStart,
+              buttonColorEnd: existingPkg.buttonColorEnd || pkg.buttonColorEnd,
+              buttonBorderColor: existingPkg.buttonBorderColor || pkg.buttonBorderColor,
+              buttonBorderRadiusPx:
+                typeof existingPkg.buttonBorderRadiusPx === 'number' && Number.isFinite(existingPkg.buttonBorderRadiusPx)
+                  ? existingPkg.buttonBorderRadiusPx
+                  : pkg.buttonBorderRadiusPx,
+              buttonEffectEnabled:
+                typeof existingPkg.buttonEffectEnabled === 'boolean'
+                  ? existingPkg.buttonEffectEnabled
+                  : pkg.buttonEffectEnabled,
+              buttonEffectStyle: existingPkg.buttonEffectStyle || pkg.buttonEffectStyle,
+              active: typeof existingPkg.active === 'boolean' ? existingPkg.active : pkg.active,
+              updatedAt: this.fb.serverTime(),
+            };
+            await this.fb.updateDocData('packages', pkg.id, mergedPkg);
+          } else {
+            await this.fb.setDocData(
+              'packages',
+              pkg.id,
+              {
+                ...pkg,
+                createdAt: this.fb.serverTime(),
+                updatedAt: this.fb.serverTime(),
+              },
+              OperationType.CREATE,
+            );
+          }
         }
-      }
 
-      for (const tut of DEFAULT_PLATFORM_TUTORIALS) {
-        await this.fb.setDocData('tutorials', tut.id, {
-          ...tut,
-          updatedAt: this.fb.serverTime(),
-        });
-      }
+        for (const f of features) {
+          await this.fb.setDocData('features', f.key, {
+            ...f,
+            updatedAt: this.fb.serverTime(),
+          });
+        }
 
-      for (const chg of DEFAULT_PLATFORM_CHANGELOGS) {
-        await this.fb.setDocData('changelogs', chg.id, {
-          ...chg,
-          updatedAt: this.fb.serverTime(),
+        for (const b of blocks) {
+          await this.fb.setDocData('themeBlocks', b.id, {
+            ...b,
+            updatedAt: this.fb.serverTime(),
+          });
+        }
+
+        for (const t of themes) {
+          await this.fb.setDocData('themeTemplates', t.id, {
+            ...t,
+            updatedAt: this.fb.serverTime(),
+          });
+        }
+
+        for (const font of PRESET_FONTS) {
+          const existingFont = await this.fb.getDocData<CustomFont>('customFonts', font.id);
+          if (existingFont) {
+            await this.fb.updateDocData('customFonts', font.id, { ...font });
+          } else {
+            await this.fb.setDocData(
+              'customFonts',
+              font.id,
+              { ...font, createdAt: this.fb.serverTime() },
+              OperationType.CREATE,
+            );
+          }
+        }
+
+        for (const tut of DEFAULT_PLATFORM_TUTORIALS) {
+          await this.fb.setDocData('tutorials', tut.id, {
+            ...tut,
+            updatedAt: this.fb.serverTime(),
+          });
+        }
+
+        for (const chg of DEFAULT_PLATFORM_CHANGELOGS) {
+          await this.fb.setDocData('changelogs', chg.id, {
+            ...chg,
+            updatedAt: this.fb.serverTime(),
+          });
+        }
+      } catch (err) {
+        if (!this.fb.isPermissionDeniedError(err)) {
+          throw err;
+        }
+        let idToken = await this.fb.getFirebaseIdToken(false);
+        if (!idToken) {
+          idToken = await this.fb.getFirebaseIdToken(true);
+        }
+        if (!idToken) {
+          throw new Error('Super Admin authentication token missing.');
+        }
+        const bootstrapBody = JSON.stringify({
+          platformSettings: mergedSettingsPayload,
+          packages: this.packages().length ? this.packages() : packages,
+          features,
+          themeBlocks: blocks,
+          themeTemplates: themes,
+          customFonts: PRESET_FONTS,
+          tutorials: DEFAULT_PLATFORM_TUTORIALS,
+          changelogs: DEFAULT_PLATFORM_CHANGELOGS,
         });
+        let resp = await fetch('/api/v1/super-admin/bootstrap-catalog', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: bootstrapBody,
+        });
+        if (resp.status === 401 || resp.status === 403) {
+          idToken = await this.fb.getFirebaseIdToken(true);
+          if (idToken) {
+            resp = await fetch('/api/v1/super-admin/bootstrap-catalog', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: bootstrapBody,
+            });
+          }
+        }
+        if (!resp.ok) {
+          const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errPayload.error || 'Failed to sync platform catalog.');
+        }
       }
 
       await this.refreshPublicCatalog();
