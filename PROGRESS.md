@@ -58,6 +58,12 @@
 - [x] **6.2** Customer Product Reviews & Ratings Moderation Queue + Storefront Star Ratings
 - [x] **6.3** Fraud IP & Device Blocker + Automated Order Shield Rules
 - [x] **6.4** Store Admin Video Tutorials Library & Release Changelog Viewer
+- [ ] **6.5** *(Planned / Approved)* **Store Admin Orders Section Upgrade & Parity Polish:** Remove redundant top `All Orders / Incomplete Carts` switcher (sync routes cleanly), add `RETURN` filter tab & hide legacy `SHIPPED` in UI dropdown, fix `Pixel Held / Sent / Suppressed` badge to reflect live Pixel Isolate state (hidden when disabled), display order date/time (`createdAt`), add Order Details & Safe Edit Modal (address/discount/note anytime; items/qty synced safely with stock ledger), Bulk Checkboxes (Bulk Status + Bulk Invoice Print + Batch Courier), Date Filter, Admin Call Notes, Incomplete Order `Contacted / Recovered` + pre-filled `Convert to Order` + `+ Create Order` + `Advance / TrxID` verification, and full Mobile Card parity (`Call`, `WhatsApp`, `Book Parcel`, cancelled/return lock).
+- [ ] **6.6** *(Planned / Approved)* **Live AI Order Confirmation Voice Call Agent (`ai_call_agent`):**
+  - **Super Admin Control & Monetization:** Register `ai_call_agent` in Feature Hub as subscription add-on + prepaid Call Minute Packs (per-minute BDT rate e.g. ৳0.60–৳0.70/min via Bangladesh IPTSP SIP Trunk + Gemini Multimodal Live Audio-to-Audio bridge), central SIP Trunk / gateway settings, and global call usage ledger.
+  - **Store Admin Workspace:** Subscription unlock + prepaid minute wallet with auto-deduction, natural Bangla/English persona & script customization, smart auto-call trigger rules (All COD orders vs High/Medium Fraud Risk only), live in-browser **Test Call Simulator**, and per-order call status (`Confirmed / Hold / Cancelled`), duration, audio playback & Bangla transcript inside Orders.
+  - **End-to-End Automation Hooks:** Live AI function calling updates order status (`CONFIRMED` / `HOLD` / `CANCELLED`), automatically triggers Inventory Stock deduction/restoration & Meta Pixel Isolate CAPI release/suppression.
+  - **Phase-2 Live Telecom:** Plug-and-play Bangladesh IPTSP SIP Trunk (Brilliant / AmberIT / Agni / MetroNet / BTCL) via `.env` / Super Admin config for live mobile calls.
 
 ## Phase 7: Separate Standalone Module — Agent Office Attendance & Follow-Up App *(Pending)*
 - [ ] **7.1** Daily Agent Shift Punch-In / Punch-Out & Monthly Working-Hour Salary Ledger (`/admin/staff/office-management`)
