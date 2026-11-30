@@ -450,7 +450,8 @@ export function getLiveProviderCatalog(tenantId: string): LiveProviderCatalogIte
   resetDailyKeyUsageIfNeeded();
   const db = loadFraudDb();
 
-  const resolveTokenProvider = (
+  // Only inspect keys explicitly owned by this store (NEVER expose Super Admin's platform pool)
+  const resolveTenantOwnProvider = (
     id: string,
     name: string,
     aliases: string[],
@@ -459,15 +460,15 @@ export function getLiveProviderCatalog(tenantId: string): LiveProviderCatalogIte
     baseEndpoint: string,
   ): LiveProviderCatalogItem => {
     const keys = db.apiKeys.filter(
-      (k) => matchesCourierAlias(k.courierName, aliases) && (k.tenantId === tenantId || k.tenantId === null),
+      (k) => matchesCourierAlias(k.courierName, aliases) && k.tenantId === tenantId && k.status !== 'revoked',
     );
     const activeKeys = keys.filter((k) => k.status === 'active');
     const available = activeKeys.find((k) => k.usageCount < k.dailyLimit);
     const pausedOnly = keys.length > 0 && activeKeys.length === 0;
 
     let status: VerificationStatusLabel = 'Auto (Awaiting Token)';
-    let maskedEndpoint = `${baseEndpoint} · auto-activates with token`;
-    let lastSyncLabel = 'Auto-standby';
+    let maskedEndpoint = `${baseEndpoint} · optional store key`;
+    let lastSyncLabel = 'Optional';
 
     if (available) {
       status = 'Configured';
@@ -495,77 +496,57 @@ export function getLiveProviderCatalog(tenantId: string): LiveProviderCatalogIte
     };
   };
 
+  const quota = getTenantQuotaSummary(tenantId);
+
   return [
-    resolveTokenProvider(
-      'prov_bd_courier',
-      'BD Courier',
-      ['BD Courier', 'BDCourier'],
-      'Courier',
-      'Nationwide courier delivery history & return rate',
-      'api.bdcourier.com/v1',
-    ),
-    resolveTokenProvider(
-      'prov_steadfast_packzy',
-      'Steadfast Packzy',
-      ['Steadfast Packzy', 'Steadfast', 'Packzy'],
-      'Courier',
-      'Steadfast parcel check — activates automatically when token is added',
-      'portal.packzy.com/api/v1',
-    ),
     {
-      id: 'prov_elitemart',
-      name: 'EliteMart Checker',
+      id: 'prov_ecomsentrix_mesh',
+      name: 'Ecomsentrix Central Fraud Intelligence',
       category: 'Courier',
-      purpose: 'Multi-courier public cross-verification',
-      status: 'Configured',
-      lastSyncLabel: 'Auto-ready',
-      maskedEndpoint: 'elitemart.com.bd · public auto',
+      purpose: 'Multi-source real-time BD courier parcel & return scoring (plan quota governed)',
+      status: quota.remaining + quota.purchasedCreditsRemaining > 0 ? 'Configured' : 'Quota exhausted',
+      lastSyncLabel: `${quota.used}/${quota.dailyLimit} used today`,
+      maskedEndpoint: 'shield.ecomsentrix.internal · multi-source live',
       autoActivated: true,
     },
     {
-      id: 'prov_fraudchecker_link',
-      name: 'FraudChecker.link',
-      category: 'Courier',
-      purpose: 'Secondary public courier ratio lookup',
+      id: 'prov_ip_vpn_shield',
+      name: 'VPN, Proxy & Datacenter Shield',
+      category: 'IP / Network',
+      purpose: 'Real-time proxy, Tor & datacenter IP detection',
       status: 'Configured',
-      lastSyncLabel: 'Auto-ready',
-      maskedEndpoint: 'fraudchecker.link · public auto',
+      lastSyncLabel: 'Built-in live',
+      maskedEndpoint: 'edge.ipshield.internal · live',
       autoActivated: true,
     },
-    resolveTokenProvider(
-      'prov_iprisk',
-      'IPRisk Service',
-      ['IPRisk Service', 'IPRisk'],
-      'IP / Network',
-      'IP reputation & VPN/proxy intelligence (+ built-in edge hash)',
-      'edge.iprisk.io',
-    ),
-    resolveTokenProvider(
-      'prov_deviceid',
-      'DeviceID API',
-      ['DeviceID API', 'DeviceID'],
-      'Device',
-      'Device fingerprint scoring (+ built-in browser token)',
-      'fp.deviceid.cloud',
-    ),
-    resolveTokenProvider(
-      'prov_emailrisk',
-      'EmailRisk API',
-      ['EmailRisk API', 'EmailRisk'],
-      'Email',
-      'Email reputation scoring (+ built-in disposable check)',
-      'verify.emailrisk.net',
-    ),
+    {
+      id: 'prov_device_browser_fp',
+      name: 'Device & Browser Fingerprint Mesh',
+      category: 'Device',
+      purpose: 'First-party device token, canvas fingerprint & bot signals',
+      status: 'Configured',
+      lastSyncLabel: 'Built-in live',
+      maskedEndpoint: 'fp.ecomsentrix.internal · SHA-256',
+      autoActivated: true,
+    },
     {
       id: 'prov_shared_net',
-      name: 'Shared Network DB',
+      name: 'Shared Fraud Network DB',
       category: 'Network',
-      purpose: 'Cross-store encrypted phone/device fraud signal mesh',
+      purpose: 'Cross-store encrypted phone/device fraud blacklist mesh',
       status: 'Configured',
       lastSyncLabel: 'Built-in live',
       maskedEndpoint: 'mesh.ecomsentrix.internal · hashed',
       autoActivated: true,
     },
+    resolveTenantOwnProvider(
+      'prov_steadfast_packzy',
+      'Store Own Steadfast / Packzy API (Optional)',
+      ['Steadfast Packzy', 'Steadfast', 'Packzy'],
+      'Courier',
+      'Optional third-party store courier token isolated to your store',
+      'portal.packzy.com/api/v1',
+    ),
   ];
 }
 

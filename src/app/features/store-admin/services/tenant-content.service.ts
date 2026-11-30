@@ -319,6 +319,8 @@ export class TenantContentService {
     blockHighRiskCod: boolean;
     autoHoldBelowRate: number;
     duplicateCooldownMinutes: number;
+    fraudBlockPopupMessage?: string;
+    fraudBlockWhatsappNumber?: string;
   }): Promise<void> {
     const tenant = this.saas.activeTenant();
     if (!tenant) throw new Error('Select a store first.');
@@ -326,6 +328,15 @@ export class TenantContentService {
     const activeHashes = Array.from(
       new Set(this.fraudBlocks().filter((r) => r.active).map((r) => r.valueHash)),
     ).slice(0, 100);
+    const prev = tenant.fraudPublicConfig;
+    const msg =
+      rules.fraudBlockPopupMessage !== undefined
+        ? rules.fraudBlockPopupMessage.trim().slice(0, 500)
+        : prev?.fraudBlockPopupMessage;
+    const waNum =
+      rules.fraudBlockWhatsappNumber !== undefined
+        ? rules.fraudBlockWhatsappNumber.trim().slice(0, 30)
+        : prev?.fraudBlockWhatsappNumber;
 
     await this.tenantAdmin.updateTenantSettings({
       fraudPublicConfig: {
@@ -336,6 +347,8 @@ export class TenantContentService {
         autoHoldBelowRate: Math.max(0, Math.min(95, Number(rules.autoHoldBelowRate) || 45)),
         duplicateCooldownMinutes: Math.max(0, Math.min(1440, Number(rules.duplicateCooldownMinutes) || 15)),
         blockedHashes: activeHashes,
+        ...(msg ? { fraudBlockPopupMessage: msg } : {}),
+        ...(waNum ? { fraudBlockWhatsappNumber: waNum } : {}),
       },
     });
   }
@@ -357,6 +370,8 @@ export class TenantContentService {
         autoHoldBelowRate: prev?.autoHoldBelowRate ?? 45,
         duplicateCooldownMinutes: prev?.duplicateCooldownMinutes ?? 15,
         blockedHashes: activeHashes,
+        ...(prev?.fraudBlockPopupMessage ? { fraudBlockPopupMessage: prev.fraudBlockPopupMessage } : {}),
+        ...(prev?.fraudBlockWhatsappNumber ? { fraudBlockWhatsappNumber: prev.fraudBlockWhatsappNumber } : {}),
       },
     });
   }

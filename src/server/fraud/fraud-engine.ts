@@ -9,11 +9,13 @@ import {
 import {
   appendAuditLog,
   FRAUD_HASH_SALT,
+  getTenantThresholdPolicy,
   loadFraudDb,
   persistFraudDb,
 } from './db';
 import {
   consolidateProviderRows,
+  detectGibberishCustomerInput,
   evaluateRiskAndDecision,
   hashSignalIdentifier,
   isValidBdPhone,
@@ -22,6 +24,7 @@ import {
   normalizeCourierName,
   sha256Hex,
 } from './risk-signals';
+import { sendTenantTelegramAlert } from './telegram';
 import type {
   CourierStatRow,
   FraudCheckEventRecord,
@@ -33,9 +36,37 @@ import type {
 } from './types';
 
 const FRESH_CACHE_TTL_MS = 15 * 60_000; // 15 min fresh central profile window
-const HARD_PROVIDER_DEADLINE_MS = 5000; // Hard 5s total deadline on cache miss
+const PER_PROVIDER_TIMEOUT_MS = 4500;
+const HARD_PROVIDER_DEADLINE_MS = 6000; // Strict 5-7s max SLA on cache miss
 const CIRCUIT_BREAKER_THRESHOLD = 4;
 const CIRCUIT_BREAKER_COOLDOWN_MS = 60_000;
+const IP_INTEL_CACHE_TTL_MS = 6 * 60 * 60_000; // 6 hours
+
+export interface FraudBlockNotificationEvent {
+  tenantId: string;
+  maskedPhone: string;
+  riskScore: number;
+  riskLevel: string;
+  reasons: string[];
+}
+
+type FraudBlockListener = (event: FraudBlockNotificationEvent) => void;
+const fraudBlockListeners = new Set<FraudBlockListener>();
+
+export function registerFraudBlockListener(listener: FraudBlockListener): () => void {
+  fraudBlockListeners.add(listener);
+  return () => fraudBlockListeners.delete(listener);
+}
+
+function notifyFraudBlockListeners(event: FraudBlockNotificationEvent): void {
+  for (const listener of fraudBlockListeners) {
+    try {
+      listener(event);
+    } catch {
+      // Non-blocking listener
+    }
+  }
+}
 
 interface CircuitBreakerState {
   failures: number;
@@ -44,6 +75,10 @@ interface CircuitBreakerState {
 
 const providerCircuits = new Map<string, CircuitBreakerState>();
 const inFlightPhoneLookups = new Map<string, Promise<LiveCheckComputation>>();
+const ipIntelCache = new Map<
+  string,
+  { vpnProxy: 'detected' | 'clean' | 'unknown'; ispSummary: string | null; expiresAt: number }
+>();
 
 interface LiveCheckComputation {
   canonicalPhone: string;
@@ -64,6 +99,7 @@ interface LiveCheckComputation {
   courierSummary: CourierStatRow[];
   providerStatuses: Omit<ProviderOutcome, 'rows'>[];
   latencyMs: number;
+  requirePartialAdvanceOnRisk?: boolean;
 }
 
 function isCircuitOpen(providerName: string): boolean {
@@ -105,7 +141,81 @@ async function fetchWithDeadline(
   }
 }
 
-/** Provider 1: Official BD Courier API using atomic key rotation */
+const PUBLIC_BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function isPrivateOrLoopbackIp(rawIp: string): boolean {
+  const ip = rawIp.replace(/^::ffff:/, '').trim();
+  if (!ip) return true;
+  if (ip === '127.0.0.1' || ip === '::1' || ip === '0.0.0.0') return true;
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.)/.test(ip)) return true;
+  if (/^(fc|fd|fe80)/i.test(ip)) return true;
+  return false;
+}
+
+/**
+ * Real server-side VPN / Proxy / Datacenter IP detector (cached 6h per IP, bounded 1100ms timeout).
+ */
+async function resolveIpVpnIntelligence(
+  rawIp: string | null | undefined,
+  ipHash: string | null | undefined,
+  clientHint?: 'detected' | 'clean' | 'unknown',
+): Promise<{ vpnProxy: 'detected' | 'clean' | 'unknown'; ispSummary: string | null }> {
+  if (clientHint === 'detected') {
+    return { vpnProxy: 'detected', ispSummary: 'client_signal' };
+  }
+  const cleanIp = String(rawIp || '').replace(/^::ffff:/, '').trim();
+  if (!cleanIp || isPrivateOrLoopbackIp(cleanIp)) {
+    return { vpnProxy: clientHint ?? 'unknown', ispSummary: null };
+  }
+
+  const cacheKey = ipHash || sha256Hex(cleanIp).slice(0, 24);
+  const cached = ipIntelCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { vpnProxy: cached.vpnProxy, ispSummary: cached.ispSummary };
+  }
+
+  try {
+    const resp = await fetchWithDeadline(
+      `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,proxy,hosting,mobile,isp,countryCode`,
+      { headers: { Accept: 'application/json' } },
+      1100,
+    );
+    if (resp.ok) {
+      const data = (await resp.json().catch(() => null)) as {
+        status?: string;
+        proxy?: boolean;
+        hosting?: boolean;
+        isp?: string;
+        countryCode?: string;
+      } | null;
+      if (data?.status === 'success') {
+        const isVpnOrProxy = Boolean(data.proxy || data.hosting);
+        const vpnProxy: 'detected' | 'clean' = isVpnOrProxy ? 'detected' : 'clean';
+        const ispClean = [data.countryCode, data.isp]
+          .filter(Boolean)
+          .join('_')
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .slice(0, 32);
+        ipIntelCache.set(cacheKey, {
+          vpnProxy,
+          ispSummary: ispClean || null,
+          expiresAt: Date.now() + IP_INTEL_CACHE_TTL_MS,
+        });
+        if (ipIntelCache.size > 4000) {
+          const firstKey = ipIntelCache.keys().next().value;
+          if (firstKey) ipIntelCache.delete(firstKey);
+        }
+        return { vpnProxy, ispSummary: ispClean || null };
+      }
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+  return { vpnProxy: clientHint ?? 'unknown', ispSummary: null };
+}
+
+/** Source 1 (Main): BD Courier Official API using atomic Super-Admin pool rotation */
 async function queryBdCourierProvider(
   phone: string,
   tenantId: string | null,
@@ -126,8 +236,8 @@ async function queryBdCourierProvider(
       rowCount: 0,
       rows: [],
       note: hasConfigured
-        ? 'BD Courier daily key quota exhausted'
-        : 'Auto-standby (activates automatically when BD Courier token is added)',
+        ? 'BD Courier daily pool quota exhausted'
+        : 'Auto-standby (activates when BD Courier token is added in Super Admin)',
     };
   }
 
@@ -142,7 +252,7 @@ async function queryBdCourierProvider(
         },
         body: JSON.stringify({ phone }),
       },
-      3800,
+      PER_PROVIDER_TIMEOUT_MS,
     );
 
     if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
@@ -213,29 +323,21 @@ async function queryBdCourierProvider(
   }
 }
 
-/** Provider 2: Steadfast / Packzy Official Portal API using atomic key rotation or tenant key */
+/** Optional Store-Owned Steadfast Packzy API (runs only if tenant explicitly adds own key) */
 async function queryPackzySteadfastProvider(
   phone: string,
   tenantId: string | null,
 ): Promise<ProviderOutcome> {
   const provider = 'Steadfast Packzy';
   const started = Date.now();
-  if (isCircuitOpen(provider)) {
-    return { provider, status: 'blocked', latencyMs: 1, rowCount: 0, rows: [], note: 'Circuit breaker open' };
-  }
-
   const claimed = claimApiKey(['Steadfast Packzy', 'Steadfast', 'Packzy'], tenantId);
   if (!claimed) {
-    const hasConfigured = hasConfiguredApiKeyForCourier(['Steadfast Packzy', 'Steadfast', 'Packzy'], tenantId);
     return {
       provider,
-      status: hasConfigured ? 'provider_quota_exhausted' : 'awaiting_token',
-      latencyMs: Date.now() - started,
+      status: 'awaiting_token',
+      latencyMs: 0,
       rowCount: 0,
       rows: [],
-      note: hasConfigured
-        ? 'Steadfast Packzy daily key quota exhausted'
-        : 'Auto-standby (activates automatically when Steadfast/Packzy token is added)',
     };
   }
 
@@ -250,19 +352,16 @@ async function queryPackzySteadfastProvider(
         },
         body: JSON.stringify({ phone }),
       },
-      3800,
+      PER_PROVIDER_TIMEOUT_MS,
     );
 
     if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
       handleApiKeyProviderError(claimed.id, resp.status, resp.statusText);
       const st: ProviderRunStatus = resp.status === 429 ? 'provider_quota_exhausted' : 'blocked';
-      recordProviderHealth(provider, st);
       return { provider, status: st, latencyMs: Date.now() - started, rowCount: 0, rows: [] };
     }
-
     if (!resp.ok) {
       releaseApiKeyQuota(claimed.id);
-      recordProviderHealth(provider, 'error');
       return { provider, status: 'error', latencyMs: Date.now() - started, rowCount: 0, rows: [] };
     }
 
@@ -284,41 +383,250 @@ async function queryPackzySteadfastProvider(
             },
           ]
         : [];
-    const st: ProviderRunStatus = rows.length > 0 ? 'success' : 'empty';
-    recordProviderHealth(provider, st);
-    return { provider, status: st, latencyMs: Date.now() - started, rowCount: rows.length, rows };
+    return {
+      provider,
+      status: rows.length > 0 ? 'success' : 'empty',
+      latencyMs: Date.now() - started,
+      rowCount: rows.length,
+      rows,
+    };
   } catch (err) {
     releaseApiKeyQuota(claimed.id);
     const isAbort = err instanceof Error && err.name === 'AbortError';
-    const st: ProviderRunStatus = isAbort ? 'timeout' : 'error';
-    recordProviderHealth(provider, st);
-    return { provider, status: st, latencyMs: Date.now() - started, rowCount: 0, rows: [] };
+    return {
+      provider,
+      status: isAbort ? 'timeout' : 'error',
+      latencyMs: Date.now() - started,
+      rowCount: 0,
+      rows: [],
+    };
   }
 }
 
-/** Provider 3 & 4: Controlled HTTP/HTML table parsers (strict timeouts, isolated no-browser-pool fallback) */
-function parseHtmlTableRows(html: string, source: string): CourierStatRow[] | 'schema_changed' {
-  if (!html || typeof html !== 'string') return 'schema_changed';
-  const tbodyMatch = html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i);
-  if (!tbodyMatch) {
-    if (html.toLowerCase().includes('cloudflare') || html.toLowerCase().includes('captcha')) {
-      return 'schema_changed';
+// ============================================================================
+// Source 2: Pixahunt Auto-Resetting Guest Session (Pre-warmed, zero-signup fast start)
+// ============================================================================
+let pixahuntSession: {
+  csrf: string | null;
+  cookies: string;
+  fetchedAt: number;
+  checksUsed: number;
+} = {
+  csrf: null,
+  cookies: '',
+  fetchedAt: 0,
+  checksUsed: 0,
+};
+let pixahuntSpawnPromise: Promise<boolean> | null = null;
+
+function mergeSetCookies(existing: string, setCookieHeaders: string[]): string {
+  const map = new Map<string, string>();
+  if (existing) {
+    for (const part of existing.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx > 0) {
+        map.set(part.slice(0, idx).trim(), part.slice(idx + 1).trim());
+      }
     }
-    return [];
+  }
+  for (const header of setCookieHeaders) {
+    const first = header.split(';')[0];
+    const idx = first.indexOf('=');
+    if (idx > 0) {
+      map.set(first.slice(0, idx).trim(), first.slice(idx + 1).trim());
+    }
+  }
+  return Array.from(map.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+function getSetCookiesFromResponse(resp: Response): string[] {
+  const h = resp.headers as unknown as { getSetCookie?: () => string[] };
+  if (typeof h.getSetCookie === 'function') {
+    return h.getSetCookie();
+  }
+  const raw = resp.headers.get('set-cookie');
+  return raw ? [raw] : [];
+}
+
+/**
+ * Spawns a clean Pixahunt session:
+ * 1) Fast path: directly loads guest tool page (10 free checks without registration overhead ~1.2s).
+ * 2) If guest session fails or `forceRegister` is requested after hitting 429, auto-registers a fresh guest user.
+ */
+async function spawnPixahuntSession(forceRegister = false): Promise<boolean> {
+  if (pixahuntSpawnPromise) return pixahuntSpawnPromise;
+
+  pixahuntSpawnPromise = (async () => {
+    try {
+      if (!forceRegister) {
+        const guestResp = await fetchWithDeadline(
+          'https://www.pixahunt.com/tools/courier-fraud-checker',
+          { headers: { 'User-Agent': PUBLIC_BROWSER_UA } },
+          4000,
+        );
+        const guestCookies = mergeSetCookies('', getSetCookiesFromResponse(guestResp));
+        const guestHtml = await guestResp.text();
+        const guestCsrf = guestHtml.match(/meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i)?.[1] ?? null;
+        if (guestCsrf && guestCookies) {
+          pixahuntSession = {
+            csrf: guestCsrf,
+            cookies: guestCookies,
+            fetchedAt: Date.now(),
+            checksUsed: 0,
+          };
+          return true;
+        }
+      }
+
+      // Registered guest session fallback (auto-creates throwaway visitor session)
+      const regPage = await fetchWithDeadline(
+        'https://www.pixahunt.com/register',
+        { headers: { 'User-Agent': PUBLIC_BROWSER_UA } },
+        4500,
+      );
+      let cookies = mergeSetCookies('', getSetCookiesFromResponse(regPage));
+      const regHtml = await regPage.text();
+      const formToken = regHtml.match(/name=["']_token["']\s+value=["']([^"']+)["']/i)?.[1];
+      if (!formToken) return false;
+
+      const rand = randomBytes(4).toString('hex');
+      const bodyParams = new URLSearchParams({
+        _token: formToken,
+        auth_type: 'email',
+        username: `usr_${rand}`,
+        fullname: 'Auto Visitor',
+        email: `usr_${rand}@tempmail.org`,
+        password: `Pass#${rand}`,
+        password_confirmation: `Pass#${rand}`,
+      });
+
+      const regPost = await fetchWithDeadline(
+        'https://www.pixahunt.com/register',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Cookie: cookies,
+            'User-Agent': PUBLIC_BROWSER_UA,
+            Origin: 'https://www.pixahunt.com',
+            Referer: 'https://www.pixahunt.com/register',
+          },
+          body: bodyParams.toString(),
+          redirect: 'manual',
+        },
+        4500,
+      );
+      cookies = mergeSetCookies(cookies, getSetCookiesFromResponse(regPost));
+
+      const toolResp = await fetchWithDeadline(
+        'https://www.pixahunt.com/tools/courier-fraud-checker',
+        { headers: { Cookie: cookies, 'User-Agent': PUBLIC_BROWSER_UA } },
+        4500,
+      );
+      cookies = mergeSetCookies(cookies, getSetCookiesFromResponse(toolResp));
+      const toolHtml = await toolResp.text();
+      const csrf2 = toolHtml.match(/meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i)?.[1] ?? null;
+      if (csrf2) {
+        pixahuntSession = {
+          csrf: csrf2,
+          cookies,
+          fetchedAt: Date.now(),
+          checksUsed: 0,
+        };
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      pixahuntSpawnPromise = null;
+    }
+  })();
+
+  return pixahuntSpawnPromise;
+}
+
+export function warmPixahuntSessionInBackground(): void {
+  if (!pixahuntSession.csrf) {
+    void spawnPixahuntSession(false);
+  }
+}
+
+async function queryPixahuntProvider(phone: string): Promise<ProviderOutcome> {
+  const provider = 'Pixahunt';
+  const started = Date.now();
+  if (isCircuitOpen(provider)) {
+    return { provider, status: 'blocked', latencyMs: 1, rowCount: 0, rows: [], note: 'Circuit breaker open' };
   }
 
-  const rows: CourierStatRow[] = [];
-  const trMatches = tbodyMatch[1].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi);
-  for (const tr of trMatches) {
-    const cells = Array.from(tr[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)).map((m) =>
-      m[1].replace(/<[^>]+>/g, '').trim(),
-    );
-    if (cells.length < 4) continue;
-    const canonical = normalizeCourierName(cells[0]);
-    const orders = parseInt(cells[1].replace(/\D/g, ''), 10) || 0;
-    const delivery = parseInt(cells[2].replace(/\D/g, ''), 10) || 0;
-    const cancel = parseInt(cells[3].replace(/\D/g, ''), 10) || 0;
-    if (orders > 0 || delivery > 0 || cancel > 0) {
+  try {
+    const stale = !pixahuntSession.csrf || Date.now() - pixahuntSession.fetchedAt > 90 * 60_000;
+    if (stale) {
+      await spawnPixahuntSession(false);
+    }
+    if (!pixahuntSession.csrf) {
+      recordProviderHealth(provider, 'error');
+      return { provider, status: 'error', latencyMs: Date.now() - started, rowCount: 0, rows: [] };
+    }
+
+    const runCheck = () =>
+      fetchWithDeadline(
+        'https://www.pixahunt.com/tools/courier-fraud-checker/check',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-CSRF-TOKEN': pixahuntSession.csrf || '',
+            Cookie: pixahuntSession.cookies,
+            'User-Agent': PUBLIC_BROWSER_UA,
+            Origin: 'https://www.pixahunt.com',
+            Referer: 'https://www.pixahunt.com/tools/courier-fraud-checker',
+          },
+          body: JSON.stringify({ phone }),
+        },
+        PER_PROVIDER_TIMEOUT_MS,
+      );
+
+    let resp = await runCheck();
+    if (resp.status === 419 || resp.status === 429) {
+      const respawned = await spawnPixahuntSession(resp.status === 429);
+      if (respawned && pixahuntSession.csrf) {
+        resp = await runCheck();
+      }
+    }
+
+    if (!resp.ok) {
+      const st: ProviderRunStatus = resp.status === 429 || resp.status === 403 ? 'blocked' : 'error';
+      recordProviderHealth(provider, st);
+      return { provider, status: st, latencyMs: Date.now() - started, rowCount: 0, rows: [], note: `HTTP ${resp.status}` };
+    }
+
+    pixahuntSession.checksUsed += 1;
+    // Proactive background reset after 9 checks so next user never hits 429
+    if (pixahuntSession.checksUsed >= 9) {
+      void spawnPixahuntSession(true);
+    }
+
+    const body = (await resp.json().catch(() => null)) as {
+      success?: boolean;
+      couriers?: Record<string, { name?: string; parcels?: number; delivered?: number; cancelled?: number; returned?: number }>;
+    } | null;
+
+    if (!body?.success || !body.couriers) {
+      recordProviderHealth(provider, 'empty');
+      return { provider, status: 'empty', latencyMs: Date.now() - started, rowCount: 0, rows: [] };
+    }
+
+    const rows: CourierStatRow[] = [];
+    for (const [slug, c] of Object.entries(body.couriers)) {
+      const orders = Number(c?.parcels ?? 0) || 0;
+      const delivery = Number(c?.delivered ?? 0) || 0;
+      const cancel = Number(c?.cancelled ?? c?.returned ?? 0) || 0;
+      if (orders <= 0 && delivery <= 0 && cancel <= 0) continue;
+      const canonical = normalizeCourierName(String(c?.name || slug));
       rows.push({
         courier: canonical,
         canonicalCourier: canonical,
@@ -326,35 +634,47 @@ function parseHtmlTableRows(html: string, source: string): CourierStatRow[] | 's
         delivery,
         cancel,
         successRate: orders > 0 ? Math.round((delivery / orders) * 100) : 0,
-        source,
+        source: provider,
       });
     }
+
+    const st: ProviderRunStatus = rows.length > 0 ? 'success' : 'empty';
+    recordProviderHealth(provider, st);
+    return { provider, status: st, latencyMs: Date.now() - started, rowCount: rows.length, rows };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const st: ProviderRunStatus = isAbort ? 'timeout' : 'error';
+    recordProviderHealth(provider, st);
+    return {
+      provider,
+      status: st,
+      latencyMs: Date.now() - started,
+      rowCount: 0,
+      rows: [],
+      note: err instanceof Error ? err.message : 'Fetch error',
+    };
   }
-  return rows;
 }
 
-async function queryPublicCheckerHttp(
-  provider: string,
-  url: string,
-  phone: string,
-): Promise<ProviderOutcome> {
+/** Source 3: fraudchecker.pro.bd direct JSON lookup (no API key) */
+async function queryFraudCheckerProBd(phone: string): Promise<ProviderOutcome> {
+  const provider = 'fraudchecker.pro.bd';
   const started = Date.now();
   if (isCircuitOpen(provider)) {
     return { provider, status: 'blocked', latencyMs: 1, rowCount: 0, rows: [], note: 'Circuit breaker open' };
   }
   try {
     const resp = await fetchWithDeadline(
-      url,
+      `https://fraudchecker.pro.bd/api/check?phone=${encodeURIComponent(phone)}`,
       {
-        method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'EcomSentrix-Shield/2.0 (+server-verification)',
+          'User-Agent': PUBLIC_BROWSER_UA,
+          Accept: 'application/json',
         },
-        body: new URLSearchParams({ phone, mobile: phone }).toString(),
       },
-      3800,
+      PER_PROVIDER_TIMEOUT_MS,
     );
+
     if (resp.status === 403 || resp.status === 429) {
       recordProviderHealth(provider, 'blocked');
       return { provider, status: 'blocked', latencyMs: Date.now() - started, rowCount: 0, rows: [], note: `HTTP ${resp.status}` };
@@ -363,15 +683,133 @@ async function queryPublicCheckerHttp(
       recordProviderHealth(provider, 'error');
       return { provider, status: 'error', latencyMs: Date.now() - started, rowCount: 0, rows: [], note: `HTTP ${resp.status}` };
     }
-    const text = await resp.text();
-    const parsed = parseHtmlTableRows(text, provider);
-    if (parsed === 'schema_changed') {
-      recordProviderHealth(provider, 'schema_changed');
-      return { provider, status: 'schema_changed', latencyMs: Date.now() - started, rowCount: 0, rows: [], note: 'HTML table selector changed or challenge' };
+
+    const body = (await resp.json().catch(() => null)) as {
+      totalOrders?: number;
+      successOrders?: number;
+      failedOrders?: number;
+      courierStats?: {
+        name?: string;
+        displayName?: string;
+        total?: number;
+        success?: number;
+        failed?: number;
+      }[];
+    } | null;
+
+    const stats = Array.isArray(body?.courierStats) ? body.courierStats : [];
+    const rows: CourierStatRow[] = [];
+    for (const c of stats) {
+      const orders = Number(c?.total ?? 0) || 0;
+      const delivery = Number(c?.success ?? 0) || 0;
+      const cancel = Number(c?.failed ?? 0) || 0;
+      if (orders <= 0 && delivery <= 0 && cancel <= 0) continue;
+      const canonical = normalizeCourierName(String(c?.name || c?.displayName || 'Other Courier'));
+      rows.push({
+        courier: canonical,
+        canonicalCourier: canonical,
+        orders,
+        delivery,
+        cancel,
+        successRate: orders > 0 ? Math.round((delivery / orders) * 100) : 0,
+        source: provider,
+      });
     }
-    const st: ProviderRunStatus = parsed.length > 0 ? 'success' : 'empty';
+
+    const st: ProviderRunStatus = rows.length > 0 ? 'success' : 'empty';
     recordProviderHealth(provider, st);
-    return { provider, status: st, latencyMs: Date.now() - started, rowCount: parsed.length, rows: parsed };
+    return { provider, status: st, latencyMs: Date.now() - started, rowCount: rows.length, rows };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const st: ProviderRunStatus = isAbort ? 'timeout' : 'error';
+    recordProviderHealth(provider, st);
+    return {
+      provider,
+      status: st,
+      latencyMs: Date.now() - started,
+      rowCount: 0,
+      rows: [],
+      note: err instanceof Error ? err.message : 'Fetch error',
+    };
+  }
+}
+
+/** Source 4: onecodesoft.com direct XHR JSON lookup (no API key) */
+async function queryOneCodeSoft(phone: string): Promise<ProviderOutcome> {
+  const provider = 'onecodesoft.com';
+  const started = Date.now();
+  if (isCircuitOpen(provider)) {
+    return { provider, status: 'blocked', latencyMs: 1, rowCount: 0, rows: [], note: 'Circuit breaker open' };
+  }
+  try {
+    const resp = await fetchWithDeadline(
+      `https://onecodesoft.com/fraudchecker?phone=${encodeURIComponent(phone)}`,
+      {
+        headers: {
+          'User-Agent': PUBLIC_BROWSER_UA,
+          'X-Requested-With': 'XMLHttpRequest',
+          Accept: 'application/json',
+        },
+      },
+      PER_PROVIDER_TIMEOUT_MS,
+    );
+
+    if (resp.status === 403 || resp.status === 429) {
+      recordProviderHealth(provider, 'blocked');
+      return { provider, status: 'blocked', latencyMs: Date.now() - started, rowCount: 0, rows: [], note: `HTTP ${resp.status}` };
+    }
+    if (!resp.ok) {
+      recordProviderHealth(provider, 'error');
+      return { provider, status: 'error', latencyMs: Date.now() - started, rowCount: 0, rows: [], note: `HTTP ${resp.status}` };
+    }
+
+    const body = (await resp.json().catch(() => null)) as {
+      status?: string;
+      isdata?: boolean;
+      response?: {
+        response?: Record<
+          string,
+          {
+            status?: boolean;
+            data?: {
+              total?: number;
+              success?: number;
+              cancel?: number;
+            };
+          }
+        >;
+      };
+    } | null;
+
+    const courierMap = body?.response?.response;
+    if (!courierMap || typeof courierMap !== 'object') {
+      recordProviderHealth(provider, 'empty');
+      return { provider, status: 'empty', latencyMs: Date.now() - started, rowCount: 0, rows: [] };
+    }
+
+    const rows: CourierStatRow[] = [];
+    for (const [slug, entry] of Object.entries(courierMap)) {
+      const d = entry?.data;
+      if (!d) continue;
+      const orders = Number(d.total ?? 0) || 0;
+      const delivery = Number(d.success ?? 0) || 0;
+      const cancel = Number(d.cancel ?? 0) || 0;
+      if (orders <= 0 && delivery <= 0 && cancel <= 0) continue;
+      const canonical = normalizeCourierName(slug);
+      rows.push({
+        courier: canonical,
+        canonicalCourier: canonical,
+        orders,
+        delivery,
+        cancel,
+        successRate: orders > 0 ? Math.round((delivery / orders) * 100) : 0,
+        source: provider,
+      });
+    }
+
+    const st: ProviderRunStatus = rows.length > 0 ? 'success' : 'empty';
+    recordProviderHealth(provider, st);
+    return { provider, status: st, latencyMs: Date.now() - started, rowCount: rows.length, rows };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const st: ProviderRunStatus = isAbort ? 'timeout' : 'error';
@@ -391,15 +829,20 @@ async function runFourProvidersWithDeadline(
   phone: string,
   tenantId: string | null,
 ): Promise<ProviderOutcome[]> {
-  const providerNames = ['BD Courier API', 'Steadfast Packzy', 'EliteMart Checker', 'FraudChecker.link'];
+  const providerNames = ['BD Courier API', 'Pixahunt', 'fraudchecker.pro.bd', 'onecodesoft.com'];
   const providerPromises: Promise<ProviderOutcome>[] = [
     queryBdCourierProvider(phone, tenantId),
-    queryPackzySteadfastProvider(phone, tenantId),
-    queryPublicCheckerHttp('EliteMart Checker', 'https://elitemart.com.bd/fraud-check-2', phone),
-    queryPublicCheckerHttp('FraudChecker.link', 'https://fraudchecker.link/free-fraud-checker-bd/', phone),
+    queryPixahuntProvider(phone),
+    queryFraudCheckerProBd(phone),
+    queryOneCodeSoft(phone),
   ];
 
-  // Race all 4 parallel calls against hard 5-second total deadline while preserving settled statuses
+  // Include store-owned Steadfast Packzy ONLY if tenant explicitly added a Steadfast key
+  if (tenantId && hasConfiguredApiKeyForCourier(['Steadfast Packzy', 'Steadfast', 'Packzy'], tenantId)) {
+    providerNames.push('Steadfast Packzy');
+    providerPromises.push(queryPackzySteadfastProvider(phone, tenantId));
+  }
+
   let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   const deadlinePromise = new Promise<'DEADLINE'>((resolve) => {
     deadlineTimer = setTimeout(() => resolve('DEADLINE'), HARD_PROVIDER_DEADLINE_MS);
@@ -418,16 +861,66 @@ async function runFourProvidersWithDeadline(
   await Promise.race([allWrapped, deadlinePromise]);
   if (deadlineTimer) clearTimeout(deadlineTimer);
 
-  return settledSlots.map((slot, idx) =>
-    slot ?? {
-      provider: providerNames[idx],
-      status: 'timeout',
-      latencyMs: HARD_PROVIDER_DEADLINE_MS,
-      rowCount: 0,
-      rows: [],
-      note: 'Hard 5s deadline exceeded',
-    },
+  return settledSlots.map(
+    (slot, idx) =>
+      slot ?? {
+        provider: providerNames[idx],
+        status: 'timeout',
+        latencyMs: HARD_PROVIDER_DEADLINE_MS,
+        rowCount: 0,
+        rows: [],
+        note: 'Hard 6s SLA deadline exceeded',
+      },
   );
+}
+
+function checkOrderFrequencyWindow(params: {
+  tenantId: string;
+  phoneHash: string;
+  ipHash: string | null | undefined;
+  deviceHash: string | null;
+  recordAttempt: boolean;
+  windowMin: number;
+  maxOrders: number;
+  enabled: boolean;
+}): { exceeded: boolean; count: number } {
+  if (!params.enabled) return { exceeded: false, count: 0 };
+  const db = loadFraudDb();
+  db.orderAttempts ??= [];
+  const nowMs = Date.now();
+  const cutoff = nowMs - params.windowMin * 60_000;
+
+  // Prune expired attempts older than 24h to keep DB slim
+  const pruneCutoff = nowMs - 24 * 60 * 60_000;
+  if (db.orderAttempts.length > 2500 || (db.orderAttempts[0] && db.orderAttempts[db.orderAttempts.length - 1].createdAtMs < pruneCutoff)) {
+    db.orderAttempts = db.orderAttempts.filter((a) => a.createdAtMs >= pruneCutoff).slice(0, 2500);
+  }
+
+  const recentMatches = db.orderAttempts.filter(
+    (a) =>
+      a.tenantId === params.tenantId &&
+      a.createdAtMs >= cutoff &&
+      (a.phoneHash === params.phoneHash ||
+        (params.ipHash && a.ipHash === params.ipHash) ||
+        (params.deviceHash && a.deviceHash === params.deviceHash)),
+  );
+
+  const countBefore = recentMatches.length;
+  if (params.recordAttempt) {
+    db.orderAttempts.unshift({
+      tenantId: params.tenantId,
+      phoneHash: params.phoneHash,
+      ipHash: params.ipHash || '',
+      deviceHash: params.deviceHash,
+      createdAtMs: nowMs,
+    });
+  }
+
+  const totalCount = params.recordAttempt ? countBefore + 1 : countBefore;
+  return {
+    exceeded: countBefore >= params.maxOrders,
+    count: totalCount,
+  };
 }
 
 function recordSignalGraphEdges(params: {
@@ -459,10 +952,20 @@ function recordSignalGraphEdges(params: {
     edgesToUpsert.push({ signalType: 'ip_hash', signalHash: params.ipHash, confidence: 0.55, source: 'network_ip' });
   }
   if (params.deviceProviderId) {
-    edgesToUpsert.push({ signalType: 'device_provider_id', signalHash: sha256Hex(params.deviceProviderId).slice(0, 32), confidence: 0.72, source: 'first_party_device' });
+    edgesToUpsert.push({
+      signalType: 'device_provider_id',
+      signalHash: sha256Hex(params.deviceProviderId).slice(0, 32),
+      confidence: 0.72,
+      source: 'first_party_device',
+    });
   }
   if (params.browserSignalId) {
-    edgesToUpsert.push({ signalType: 'browser_signal_id', signalHash: sha256Hex(params.browserSignalId).slice(0, 32), confidence: 0.52, source: 'probabilistic_browser' });
+    edgesToUpsert.push({
+      signalType: 'browser_signal_id',
+      signalHash: sha256Hex(params.browserSignalId).slice(0, 32),
+      confidence: 0.52,
+      source: 'probabilistic_browser',
+    });
   }
 
   for (const edge of edgesToUpsert) {
@@ -504,6 +1007,9 @@ export async function runFraudCheckEngine(params: {
   mode: 'admin' | 'checkout';
   checkType?: 'manual' | 'checkout' | 'order_confirm';
   email?: string | null;
+  customerName?: string | null;
+  customerAddress?: string | null;
+  rawIp?: string | null;
   ipHash?: string | null;
   deviceProviderId?: string | null;
   browserSignalId?: string | null;
@@ -512,16 +1018,19 @@ export async function runFraudCheckEngine(params: {
   incognito?: boolean;
   privacyBrowser?: boolean;
   forceRefresh?: boolean;
-}): Promise<{
-  ok: true;
-  result: LiveCheckComputation;
-  quotaExceeded?: false;
-} | {
-  ok: false;
-  error: string;
-  statusCode: number;
-  quotaExceeded?: boolean;
-}> {
+}): Promise<
+  | {
+      ok: true;
+      result: LiveCheckComputation;
+      quotaExceeded?: false;
+    }
+  | {
+      ok: false;
+      error: string;
+      statusCode: number;
+      quotaExceeded?: boolean;
+    }
+> {
   const canonicalPhone = normalizeBdPhoneCanonical(params.rawPhone);
   if (!isValidBdPhone(canonicalPhone)) {
     return {
@@ -536,9 +1045,9 @@ export async function runFraudCheckEngine(params: {
   const emailHash = params.email?.trim()
     ? hashSignalIdentifier('EMAIL', params.email.trim(), FRAUD_HASH_SALT)
     : null;
+  const deviceHash = params.deviceProviderId ? sha256Hex(params.deviceProviderId).slice(0, 32) : null;
   const maskedPhone = maskPhoneDisplay(canonicalPhone);
 
-  // Enforce tenant check_quota ledger on store-scoped lookups
   const quotaCheck = consumeTenantCheckQuota(
     params.tenantId,
     `${params.tenantId}:${phoneHash}:${params.mode}`,
@@ -548,7 +1057,7 @@ export async function runFraudCheckEngine(params: {
       ok: false,
       statusCode: 429,
       quotaExceeded: true,
-      error: 'Daily fraud check quota exhausted for this store. Request extra credits from Super Admin.',
+      error: 'Daily fraud check quota exhausted for this store. Upgrade plan or request credits from Super Admin.',
     };
   }
 
@@ -557,18 +1066,77 @@ export async function runFraudCheckEngine(params: {
   const crossStoreEdges = db.signalEdges.filter(
     (e) =>
       e.signalHash === phoneHash ||
-      (params.deviceProviderId && e.signalHash === sha256Hex(params.deviceProviderId).slice(0, 32)),
+      (deviceHash && e.signalHash === deviceHash),
   );
+  const tenantPolicy = getTenantThresholdPolicy(params.tenantId);
 
-  // 1. Check central DB cache first (fast <50ms return when fresh & not forced)
-  const isFresh =
+  // Check gibberish input & order frequency window
+  const gibberishCheck = tenantPolicy.enableGibberishFilter
+    ? detectGibberishCustomerInput(params.customerName, params.customerAddress)
+    : { suspicious: false, reason: null };
+
+  const freqCheck = checkOrderFrequencyWindow({
+    tenantId: params.tenantId,
+    phoneHash,
+    ipHash: params.ipHash,
+    deviceHash,
+    recordAttempt: params.mode === 'checkout' && params.checkType === 'order_confirm',
+    windowMin: tenantPolicy.orderFrequencyWindowMin,
+    maxOrders: tenantPolicy.maxOrdersPerWindow,
+    enabled: params.mode === 'checkout' && tenantPolicy.enableOrderFrequencyLimit,
+  });
+
+  // Check if central DB cache is fresh (<15m) with real provider rows
+  const hasCachedRealProviderData = Boolean(
     existingProfile &&
+      (existingProfile.dataStatus === 'verified' ||
+        (existingProfile.dataStatus === 'degraded' &&
+          (existingProfile.totalOrders > 0 ||
+            existingProfile.lastProviders.some((lp) => lp.status === 'success')))),
+  );
+  const isFresh =
+    Boolean(existingProfile) &&
     !params.forceRefresh &&
-    Date.now() - Date.parse(existingProfile.lastCheckedAt) < FRESH_CACHE_TTL_MS &&
-    existingProfile.dataStatus !== 'unverified';
+    Date.now() - Date.parse(existingProfile!.lastCheckedAt) < FRESH_CACHE_TTL_MS &&
+    hasCachedRealProviderData;
 
   if (isFresh && existingProfile) {
-    const decision = existingProfile.manualDecision ?? existingProfile.decision;
+    const vpnIntel = await resolveIpVpnIntelligence(params.rawIp, params.ipHash, params.vpnProxy);
+    const cachedOutcomes: ProviderOutcome[] = existingProfile.lastProviders.map((lp) => ({
+      ...lp,
+      rows: [],
+    }));
+    const reEvaluated = evaluateRiskAndDecision({
+      consolidated: {
+        totalOrders: existingProfile.totalOrders,
+        totalDelivery: existingProfile.totalDelivery,
+        totalCancel: existingProfile.totalCancel,
+        successRate: existingProfile.successRate,
+        courierSummary: existingProfile.courierSummary,
+        providerDisagreement: existingProfile.dataStatus === 'degraded' ? 0.35 : 0,
+        successfulProviders: cachedOutcomes.filter((o) => o.status === 'success').length,
+      },
+      outcomes: cachedOutcomes,
+      signalInput: {
+        phoneHash,
+        emailHash,
+        ipHash: params.ipHash,
+        deviceProviderId: params.deviceProviderId,
+        browserSignalId: params.browserSignalId,
+        vpnProxy: vpnIntel.vpnProxy,
+        vpnIspSummary: vpnIntel.ispSummary,
+        bot: params.bot,
+        incognito: params.incognito,
+        privacyBrowser: params.privacyBrowser,
+        crossStoreEdges,
+        frequencyLimitExceeded: freqCheck.exceeded,
+        frequencyOrderCount: freqCheck.count,
+        gibberishReason: gibberishCheck.suspicious ? gibberishCheck.reason : null,
+      },
+      policy: tenantPolicy,
+      fromCache: true,
+    });
+    const decision = existingProfile.manualDecision ?? reEvaluated.decision;
     const cachedResult: LiveCheckComputation = {
       canonicalPhone,
       phoneHash,
@@ -578,16 +1146,18 @@ export async function runFraudCheckEngine(params: {
       totalDelivery: existingProfile.totalDelivery,
       totalCancel: existingProfile.totalCancel,
       successRate: existingProfile.successRate,
-      riskScore: existingProfile.riskScore,
-      confidence: existingProfile.confidence,
-      riskLevel: existingProfile.riskLevel,
+      riskScore: reEvaluated.riskScore,
+      confidence: reEvaluated.confidence,
+      riskLevel: reEvaluated.riskLevel,
       decision,
       dataStatus: 'cached',
-      categories: existingProfile.categories,
-      reasons: existingProfile.reasons,
+      categories: reEvaluated.categories,
+      reasons: reEvaluated.reasons,
       courierSummary: existingProfile.courierSummary,
       providerStatuses: existingProfile.lastProviders,
-      latencyMs: Math.max(12, Date.now() - startedAt),
+      latencyMs: Math.max(10, Date.now() - startedAt),
+      requirePartialAdvanceOnRisk:
+        tenantPolicy.requirePartialAdvanceOnRisk && (reEvaluated.riskLevel === 'MEDIUM' || reEvaluated.riskLevel === 'HIGH'),
     };
 
     recordSignalGraphEdges({
@@ -627,14 +1197,37 @@ export async function runFraudCheckEngine(params: {
     };
     db.events.unshift(evt);
     persistFraudDb();
+
+    if (params.mode === 'checkout' && params.checkType === 'order_confirm' && decision === 'block') {
+      notifyFraudBlockListeners({
+        tenantId: params.tenantId,
+        maskedPhone,
+        riskScore: cachedResult.riskScore,
+        riskLevel: cachedResult.riskLevel,
+        reasons: cachedResult.reasons,
+      });
+      void sendTenantTelegramAlert({
+        tenantId: params.tenantId,
+        kind: 'blocked_fraud',
+        title: 'Blocked Suspicious Order',
+        lines: [
+          `Phone: ${maskedPhone}`,
+          `Risk Score: ${cachedResult.riskScore}% (${cachedResult.riskLevel})`,
+          `Reasons: ${cachedResult.reasons.slice(0, 3).join(', ')}`,
+        ],
+      });
+    }
     return { ok: true, result: cachedResult };
   }
 
-  // 2. Per-phone single-flight coalescing on cache miss
+  // 2. Per-phone single-flight coalescing on cache miss (runs 4 courier providers + VPN IP intel in parallel)
   let pending = inFlightPhoneLookups.get(phoneHash);
   if (!pending) {
     pending = (async (): Promise<LiveCheckComputation> => {
-      const outcomes = await runFourProvidersWithDeadline(canonicalPhone, params.tenantId);
+      const [outcomes, vpnIntel] = await Promise.all([
+        runFourProvidersWithDeadline(canonicalPhone, params.tenantId),
+        resolveIpVpnIntelligence(params.rawIp, params.ipHash, params.vpnProxy),
+      ]);
       const consolidated = consolidateProviderRows(outcomes);
       const evaluated = evaluateRiskAndDecision({
         consolidated,
@@ -645,12 +1238,17 @@ export async function runFraudCheckEngine(params: {
           ipHash: params.ipHash,
           deviceProviderId: params.deviceProviderId,
           browserSignalId: params.browserSignalId,
-          vpnProxy: params.vpnProxy,
+          vpnProxy: vpnIntel.vpnProxy,
+          vpnIspSummary: vpnIntel.ispSummary,
           bot: params.bot,
           incognito: params.incognito,
           privacyBrowser: params.privacyBrowser,
           crossStoreEdges,
+          frequencyLimitExceeded: freqCheck.exceeded,
+          frequencyOrderCount: freqCheck.count,
+          gibberishReason: gibberishCheck.suspicious ? gibberishCheck.reason : null,
         },
+        policy: tenantPolicy,
         fromCache: false,
       });
 
@@ -663,7 +1261,7 @@ export async function runFraudCheckEngine(params: {
         ...(o.note ? { note: o.note } : {}),
       }));
 
-      // Upsert into central fraud_profiles table (preserving all checked customers including clean ones)
+      // Upsert into Master Central Fraud Intelligence DB (always stores full checked profile)
       let profile = db.profiles.find((p) => p.phoneHash === phoneHash);
       const profileId = profile?.id ?? `prof_${phoneHash.slice(0, 12)}`;
       if (!profile) {
@@ -745,6 +1343,8 @@ export async function runFraudCheckEngine(params: {
         courierSummary: consolidated.courierSummary,
         providerStatuses,
         latencyMs: Math.max(45, Date.now() - startedAt),
+        requirePartialAdvanceOnRisk:
+          tenantPolicy.requirePartialAdvanceOnRisk && (evaluated.riskLevel === 'MEDIUM' || evaluated.riskLevel === 'HIGH'),
       };
     })().finally(() => {
       inFlightPhoneLookups.delete(phoneHash);
@@ -780,6 +1380,26 @@ export async function runFraudCheckEngine(params: {
   };
   db.events.unshift(eventRec);
   persistFraudDb();
+
+  if (params.mode === 'checkout' && params.checkType === 'order_confirm' && computed.decision === 'block') {
+    notifyFraudBlockListeners({
+      tenantId: params.tenantId,
+      maskedPhone,
+      riskScore: computed.riskScore,
+      riskLevel: computed.riskLevel,
+      reasons: computed.reasons,
+    });
+    void sendTenantTelegramAlert({
+      tenantId: params.tenantId,
+      kind: 'blocked_fraud',
+      title: 'Blocked Suspicious Order',
+      lines: [
+        `Phone: ${maskedPhone}`,
+        `Risk Score: ${computed.riskScore}% (${computed.riskLevel})`,
+        `Reasons: ${computed.reasons.slice(0, 3).join(', ')}`,
+      ],
+    });
+  }
 
   return { ok: true, result: computed };
 }
@@ -837,6 +1457,14 @@ export function applyManualFraudDecision(params: {
     profile.updatedAt = nowIso;
   }
 
+  // Also record cross-store signal edge so manual block feeds Shared Fraud Network
+  recordSignalGraphEdges({
+    tenantId: params.tenantId,
+    profileId: profile.id,
+    phoneHash,
+    decision: params.decision,
+  });
+
   appendAuditLog({
     tenantId: params.tenantId,
     actorUid: params.actorUid,
@@ -854,3 +1482,4 @@ export function applyManualFraudDecision(params: {
     updatedAt: nowIso,
   };
 }
+

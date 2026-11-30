@@ -32,6 +32,7 @@ import {
   getDocs,
   getDocsFromServer,
   getFirestore,
+  increment,
   onSnapshot,
   query,
   serverTimestamp,
@@ -507,6 +508,10 @@ export class FirebaseService {
 
   serverTime(): ReturnType<typeof serverTimestamp> {
     return serverTimestamp();
+  }
+
+  serverIncrement(delta = 1): ReturnType<typeof increment> {
+    return increment(delta);
   }
 
   async getDocData<T>(path: string, id: string): Promise<T | null> {

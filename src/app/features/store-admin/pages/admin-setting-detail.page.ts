@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import {
+  DelayCapiMilestone,
   FraudCheckResult,
   PixelIsolateEvent,
   TenantRole,
@@ -297,13 +298,18 @@ const SETTING_TO_FEATURE_KEY: Record<string, string> = {
         @case ('facebook-pixel') {
           <div class="space-y-6 text-xs">
             <form [formGroup]="pixelForm" (ngSubmit)="savePixelSettings()" class="max-w-2xl rounded-xl border border-zinc-200 bg-white p-6 space-y-4">
-              <h1 class="text-base font-bold text-zinc-950">Meta Pixel Isolate & Conversions API (CAPI)</h1>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h1 class="text-base font-bold text-zinc-950">Meta Pixel Isolate & Conversions API (CAPI)</h1>
+                <a routerLink="/admin/pixel-isolate" class="text-[11px] font-semibold text-blue-700 hover:underline">
+                  Open Full Pixel Isolate Console →
+                </a>
+              </div>
               <p class="text-zinc-600">
-                When Isolate Mode is active, Purchase events stay HELD in your outbox on new orders and dispatch to Meta Ads ONLY when an order reaches DELIVERED status.
+                When Isolate Mode is active, Purchase events stay HELD in your outbox on new orders and dispatch to Meta Ads ONLY when an order reaches your verified milestone.
               </p>
               <label class="flex items-center gap-2">
                 <input type="checkbox" formControlName="isolateModeEnabled" class="h-4 w-4 accent-zinc-950" />
-                <span class="font-medium">Enable Meta Pixel Isolate (Hold Purchase until Delivered)</span>
+                <span class="font-medium">Enable Meta Pixel Isolate (Suppress unverified browser Purchase)</span>
               </label>
               <div class="grid gap-4 sm:grid-cols-2">
                 <label class="block font-medium text-zinc-700">
@@ -311,13 +317,33 @@ const SETTING_TO_FEATURE_KEY: Record<string, string> = {
                   <input formControlName="pixelId" placeholder="123456789012345" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono" />
                 </label>
                 <label class="block font-medium text-zinc-700">
+                  <span>Dispatch Milestone</span>
+                  <select formControlName="delayCapiUntil" class="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2">
+                    <option value="order_confirm">On Order Confirmed (Recommended)</option>
+                    <option value="delivery_confirm">On Delivery Confirmed</option>
+                  </select>
+                </label>
+                <label class="block font-medium text-zinc-700">
                   <span>Test Event Code (Optional)</span>
                   <input formControlName="metaTestEventCode" placeholder="TEST12345" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono" />
                 </label>
               </div>
               <label class="block font-medium text-zinc-700">
-                <span>Meta CAPI Access Token</span>
-                <input formControlName="metaCapiAccessToken" type="password" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono" />
+                <div class="flex items-center justify-between gap-2">
+                  <span>Meta CAPI Access Token (Write-Only)</span>
+                  @if (tenantAdmin.pixelSettings()?.hasAccessToken) {
+                    <span class="text-[10px] font-mono font-semibold text-emerald-700">
+                      Vaulted: {{ tenantAdmin.pixelSettings()?.maskedAccessToken }}
+                    </span>
+                  }
+                </div>
+                <input
+                  formControlName="metaCapiAccessToken"
+                  type="password"
+                  autocomplete="new-password"
+                  [placeholder]="tenantAdmin.pixelSettings()?.hasAccessToken ? '•••••••••••••••• (Leave blank to keep vaulted token)' : 'Paste Meta CAPI Access Token...'"
+                  class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono"
+                />
               </label>
               <button type="submit" class="rounded-lg bg-zinc-950 px-4 py-2 font-medium text-white hover:bg-zinc-800">
                 Save Pixel Isolate Settings
@@ -350,12 +376,12 @@ const SETTING_TO_FEATURE_KEY: Record<string, string> = {
                           <td class="px-4 py-2.5 font-mono font-semibold">{{ evt.orderNumber || evt.orderId }}</td>
                           <td class="px-4 py-2.5">{{ evt.eventName }}</td>
                           <td class="px-4 py-2.5 font-mono tabular-nums">৳{{ evt.eventValue | number }}</td>
-                          <td class="px-4 py-2.5 font-mono font-semibold" [class]="evt.status === 'SENT' ? 'text-emerald-700' : evt.status === 'FAILED' ? 'text-red-600' : 'text-amber-700'">
+                          <td class="px-4 py-2.5 font-mono font-semibold" [class]="evt.status === 'sent' || evt.status === 'SENT' ? 'text-emerald-700' : evt.status === 'permanent_failed' || evt.status === 'FAILED' ? 'text-red-600' : 'text-amber-700'">
                             {{ evt.status }}
                           </td>
                           <td class="px-4 py-2.5 max-w-xs truncate text-zinc-500">{{ evt.lastResponse }}</td>
                           <td class="px-4 py-2.5 text-right">
-                            @if (evt.status !== 'SENT') {
+                            @if (evt.status !== 'sent' && evt.status !== 'SENT' && evt.status !== 'suppressed') {
                               <button
                                 type="button"
                                 (click)="retryPixel(evt)"
@@ -1070,6 +1096,7 @@ export class AdminSettingDetailPage {
   readonly pixelForm = this.fb.nonNullable.group({
     pixelId: [''],
     isolateModeEnabled: [true],
+    delayCapiUntil: ['order_confirm' as DelayCapiMilestone],
     metaCapiAccessToken: [''],
     metaTestEventCode: [''],
   });
@@ -1204,11 +1231,13 @@ export class AdminSettingDetailPage {
         minSafeSuccessRate: t.fraudPublicConfig?.minSafeSuccessRate ?? 65,
         fraudApiKey: s?.fraudApiKey ?? '',
       });
+      const pxSettings = this.tenantAdmin.pixelSettings();
       this.pixelForm.patchValue({
-        pixelId: t.pixelPublicConfig?.pixelId ?? '',
-        isolateModeEnabled: t.pixelPublicConfig?.isolateModeEnabled ?? true,
-        metaCapiAccessToken: s?.metaCapiAccessToken ?? '',
-        metaTestEventCode: s?.metaTestEventCode ?? '',
+        pixelId: pxSettings?.pixelId || t.pixelPublicConfig?.pixelId || '',
+        isolateModeEnabled: pxSettings?.isolationEnabled ?? t.pixelPublicConfig?.isolateModeEnabled ?? true,
+        delayCapiUntil: pxSettings?.delayCapiUntil ?? t.pixelPublicConfig?.delayCapiUntil ?? 'order_confirm',
+        metaCapiAccessToken: '',
+        metaTestEventCode: pxSettings?.testEventCode || s?.metaTestEventCode || '',
       });
       this.smsForm.patchValue({
         smsApiKey: s?.smsApiKey ?? '',
@@ -1284,12 +1313,14 @@ export class AdminSettingDetailPage {
     const v = this.paymentForm.getRawValue();
     this.saving.set(true);
     try {
+      const existingPm = this.saas.activeTenant()?.paymentMethodsPublic;
       await this.tenantAdmin.updateTenantSettings({
         paymentMethodsPublic: {
+          ...(existingPm ?? {}),
           codEnabled: v.codEnabled,
           bkashEnabled: v.bkashEnabled,
           nagadEnabled: v.nagadEnabled,
-          sslcommerzEnabled: false,
+          sslcommerzEnabled: existingPm?.sslcommerzEnabled ?? false,
           advanceDeliveryOnlyOnHighRisk: v.advanceDeliveryOnlyOnHighRisk,
         },
       });
@@ -1331,23 +1362,25 @@ export class AdminSettingDetailPage {
   async savePixelSettings(): Promise<void> {
     if (!this.guardUnlocked()) return;
     const v = this.pixelForm.getRawValue();
-    await this.tenantAdmin.updateTenantSettings({
-      pixelPublicConfig: {
+    try {
+      await this.tenantAdmin.savePixelConfiguration({
         pixelId: v.pixelId.trim(),
-        isolateModeEnabled: v.isolateModeEnabled,
-      },
-    });
-    await this.tenantAdmin.updateTenantSecrets({
-      metaCapiAccessToken: v.metaCapiAccessToken.trim(),
-      metaTestEventCode: v.metaTestEventCode.trim(),
-    });
-    this.toast.show('Meta Pixel Isolate saved', undefined, 'success');
+        isolationEnabled: v.isolateModeEnabled,
+        delayCapiUntil: v.delayCapiUntil,
+        testEventCode: v.metaTestEventCode.trim(),
+        ...(v.metaCapiAccessToken.trim() ? { accessToken: v.metaCapiAccessToken.trim() } : {}),
+      });
+      this.pixelForm.controls.metaCapiAccessToken.setValue('');
+      this.toast.show('Meta Pixel Isolate saved', undefined, 'success');
+    } catch (err) {
+      this.toast.show('Failed to save Pixel settings', err instanceof Error ? err.message : undefined, 'danger');
+    }
   }
 
   async retryPixel(evt: PixelIsolateEvent): Promise<void> {
     if (!this.guardUnlocked()) return;
     await this.tenantAdmin.dispatchPixelEvent(evt);
-    this.toast.show('Dispatch triggered', `Event ${evt.id} processed.`, 'default');
+    this.toast.show('Dispatch triggered', `Order ${evt.orderNumber || evt.orderId} processed.`, 'default');
   }
 
   async saveSmsSecrets(): Promise<void> {

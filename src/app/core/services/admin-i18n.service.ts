@@ -21,7 +21,8 @@ const DICT: Record<string, { en: string; bn: string }> = {
   'nav.landing_offers': { en: 'Landing & Offers', bn: 'ল্যান্ডিং ও অফার' },
   'nav.landing_pages': { en: 'Landing Pages', bn: 'ল্যান্ডিং পেজ' },
   'nav.offers_coupons': { en: 'Offers & Coupons', bn: 'অফার ও কুপন' },
-  'nav.theme_studio': { en: 'Theme Studio', bn: 'থিম স্টুডিও' },
+  'nav.campaigns': { en: 'Campaigns', bn: 'ক্যাম্পেইন' },
+  'nav.theme_studio': { en: 'Templates', bn: 'টেম্পলেটস' },
   'nav.content_cms': { en: 'Content & Pages', bn: 'কনটেন্ট ও পেজ' },
   'nav.blogs': { en: 'Blogs & Articles', bn: 'ব্লগ ও আর্টিকেল' },
   'nav.media_gallery': { en: 'Media Gallery', bn: 'মিডিয়া গ্যালারি' },
@@ -29,6 +30,7 @@ const DICT: Record<string, { en: string; bn: string }> = {
   'nav.reviews': { en: 'Product Reviews', bn: 'পণ্যের রিভিউ' },
   'nav.settings_hub': { en: 'Settings & Features Hub', bn: 'সেটিংস ও ফিচার হাব' },
   'nav.customers': { en: 'Customers CRM', bn: 'কাস্টমার সিআরএম' },
+  'nav.payment_gateways': { en: 'Payment Gateways', bn: 'পেমেন্ট গেটওয়ে' },
   'nav.accounts_finance': { en: 'Accounts & Finance', bn: 'অ্যাকাউন্টস ও ফিন্যান্স' },
   'nav.wallets_ledger': { en: 'Wallets & Ledger', bn: 'ওয়ালেট ও লেজার' },
   'nav.asset_valuation': { en: 'Asset Valuation', bn: 'অ্যাসেট ভ্যালুয়েশন' },
@@ -54,6 +56,7 @@ const DICT: Record<string, { en: string; bn: string }> = {
   'mob.product': { en: 'Product', bn: 'পণ্য' },
   'mob.orders': { en: 'Orders', bn: 'অর্ডার' },
   'mob.alerts': { en: 'Alerts', bn: 'অ্যালার্ট' },
+  'mob.shield': { en: 'Shield', bn: 'শিল্ড' },
   'mob.menu': { en: 'Menu', bn: 'মেনু' },
 
   // Top Header & Shell Actions

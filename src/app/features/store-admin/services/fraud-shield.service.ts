@@ -4,6 +4,7 @@ import { FraudCheckResult } from '../../../core/models/saas.models';
 import { SaasStoreService } from '../../../core/services/saas-store.service';
 import { TenantAdminService } from './tenant-admin.service';
 import { TenantContentService } from './tenant-content.service';
+import { collectCheckoutClientSignals } from '../../../core/utils/fraud-client-signals';
 
 export type FraudShieldTab = 'live_check' | 'risk_signals' | 'shield_rules' | 'review_queue' | 'providers';
 export type FraudRiskLevel = 'HIGH' | 'MEDIUM' | 'LOW';
@@ -197,6 +198,32 @@ export interface ShieldEngineConfig {
   autoBlockCodBelowThreshold: boolean;
   checkSharedFraudNetwork: boolean;
   logAllRiskDecisions: boolean;
+  enableVpnProxyCheck: boolean;
+  vpnProxyAction: 'BLOCK' | 'REVIEW';
+  enableGibberishFilter: boolean;
+  enableOrderFrequencyLimit: boolean;
+  maxOrdersPerWindow: number;
+  orderFrequencyWindowMin: number;
+  requirePartialAdvanceOnRisk: boolean;
+}
+
+export interface TelegramAlertConfig {
+  enabled: boolean;
+  tokenConfigured: boolean;
+  maskedTokenPreview: string;
+  chatId: string;
+  notifyNewOrder: boolean;
+  notifyIncompleteOrder: boolean;
+  notifyBlockedFraud: boolean;
+}
+
+export interface TenantOwnCourierKey {
+  id: string;
+  courierName: string;
+  maskedKeyPreview: string;
+  dailyLimit: number;
+  usedToday: number;
+  status: string;
 }
 
 export interface DetectionRule {
@@ -583,7 +610,26 @@ export class FraudShieldService {
     autoBlockCodBelowThreshold: false,
     checkSharedFraudNetwork: true,
     logAllRiskDecisions: true,
+    enableVpnProxyCheck: true,
+    vpnProxyAction: 'REVIEW',
+    enableGibberishFilter: true,
+    enableOrderFrequencyLimit: true,
+    maxOrdersPerWindow: 3,
+    orderFrequencyWindowMin: 60,
+    requirePartialAdvanceOnRisk: false,
   });
+
+  readonly telegramConfig = signal<TelegramAlertConfig>({
+    enabled: false,
+    tokenConfigured: false,
+    maskedTokenPreview: '',
+    chatId: '',
+    notifyNewOrder: true,
+    notifyIncompleteOrder: true,
+    notifyBlockedFraud: true,
+  });
+
+  readonly tenantOwnKeys = signal<TenantOwnCourierKey[]>([]);
 
   readonly detectionRules = signal<DetectionRule[]>([
     {
@@ -650,86 +696,58 @@ export class FraudShieldService {
 
   readonly providers = signal<RiskDataProvider[]>([
     {
-      id: 'prov_bd_courier',
-      name: 'BD Courier',
+      id: 'mod_central_courier',
+      name: 'Ecomsentrix Central Courier Intelligence',
       category: 'Courier',
-      purpose: 'Nationwide courier delivery history & return rate',
+      purpose: 'Managed real-time Bangladesh courier delivery history & risk scoring',
       status: 'Configured',
-      lastSyncLabel: 'Ready',
-      maskedEndpoint: 'api.bdcourier.com/v1 · active pool',
-      latencyMs: 312,
+      lastSyncLabel: 'Managed by Platform',
+      maskedEndpoint: 'shield.ecomsentrix.internal/courier-intel',
+      latencyMs: 320,
       autoActivated: true,
     },
     {
-      id: 'prov_steadfast_packzy',
-      name: 'Steadfast Packzy',
-      category: 'Courier',
-      purpose: 'Steadfast parcel check — activates automatically when token is added',
-      status: 'Auto (Awaiting Token)',
-      lastSyncLabel: 'Auto-standby',
-      maskedEndpoint: 'portal.packzy.com/api/v1 · auto-activates with token',
-      autoActivated: false,
-    },
-    {
-      id: 'prov_elitemart',
-      name: 'EliteMart Checker',
-      category: 'Courier',
-      purpose: 'Multi-courier public cross-verification',
-      status: 'Configured',
-      lastSyncLabel: 'Auto-ready',
-      maskedEndpoint: 'elitemart.com.bd · public auto',
-      autoActivated: true,
-    },
-    {
-      id: 'prov_fraudchecker_link',
-      name: 'FraudChecker.link',
-      category: 'Courier',
-      purpose: 'Secondary public courier ratio lookup',
-      status: 'Configured',
-      lastSyncLabel: 'Auto-ready',
-      maskedEndpoint: 'fraudchecker.link · public auto',
-      autoActivated: true,
-    },
-    {
-      id: 'prov_iprisk',
-      name: 'IPRisk Service',
+      id: 'mod_vpn_proxy',
+      name: 'VPN, Proxy & Datacenter Shield',
       category: 'IP / Network',
-      purpose: 'IP reputation & VPN/proxy intelligence (+ built-in edge hash)',
-      status: 'Auto (Awaiting Token)',
-      lastSyncLabel: 'Auto-standby',
-      maskedEndpoint: 'edge.iprisk.io · auto-activates with token',
-      autoActivated: false,
+      purpose: 'Server-side VPN, proxy & hosting IP detection at checkout',
+      status: 'Configured',
+      lastSyncLabel: 'Active',
+      maskedEndpoint: 'shield.ecomsentrix.internal/ip-reputation',
+      latencyMs: 110,
+      autoActivated: true,
     },
     {
-      id: 'prov_deviceid',
-      name: 'DeviceID API',
+      id: 'mod_device_fp',
+      name: 'Device & Browser Fingerprint Mesh',
       category: 'Device',
-      purpose: 'Device fingerprint scoring (+ built-in browser token)',
-      status: 'Auto (Awaiting Token)',
-      lastSyncLabel: 'Auto-standby',
-      maskedEndpoint: 'fp.deviceid.cloud · auto-activates with token',
-      autoActivated: false,
+      purpose: 'First-party hashed device & browser anomaly verification',
+      status: 'Configured',
+      lastSyncLabel: 'Active',
+      maskedEndpoint: 'shield.ecomsentrix.internal/device-mesh',
+      latencyMs: 42,
+      autoActivated: true,
     },
     {
-      id: 'prov_emailrisk',
-      name: 'EmailRisk API',
-      category: 'Email',
-      purpose: 'Email reputation scoring (+ built-in disposable check)',
-      status: 'Auto (Awaiting Token)',
-      lastSyncLabel: 'Auto-standby',
-      maskedEndpoint: 'verify.emailrisk.net · auto-activates with token',
-      autoActivated: false,
-    },
-    {
-      id: 'prov_shared_net',
-      name: 'Shared Network DB',
+      id: 'mod_shared_network',
+      name: 'Shared Fraud Network DB',
       category: 'Network',
-      purpose: 'Cross-store encrypted phone/device fraud signal mesh',
+      purpose: 'Cross-store anonymized blacklist & order frequency protection',
       status: 'Configured',
       lastSyncLabel: 'Built-in live',
-      maskedEndpoint: 'mesh.ecomsentrix.internal · hashed',
-      latencyMs: 96,
+      maskedEndpoint: 'mesh.ecomsentrix.internal/shared-signals',
+      latencyMs: 68,
       autoActivated: true,
+    },
+    {
+      id: 'prov_tenant_steadfast',
+      name: 'Steadfast Packzy (Optional Own Token)',
+      category: 'Courier',
+      purpose: 'Connect your own Steadfast Packzy token isolated strictly to this store',
+      status: 'Auto (Awaiting Token)',
+      lastSyncLabel: 'Optional BYOK',
+      maskedEndpoint: 'portal.packzy.com/api/v1 · store isolated',
+      autoActivated: false,
     },
   ]);
 
@@ -862,6 +880,47 @@ export class FraudShieldService {
       });
       if (!resp.ok) return;
       const data = (await resp.json()) as {
+        events?: {
+          id: string;
+          maskedPhone: string;
+          mode: 'admin' | 'checkout';
+          checkType: string;
+          riskScore: number;
+          confidence: number;
+          decision: 'allow' | 'review' | 'block';
+          dataStatus: string;
+          categories: string[];
+          reasons: string[];
+          totalOrders: number;
+          totalDelivery: number;
+          totalCancel: number;
+          successRate: number;
+          courierSummary: { courier: string; orders: number }[];
+          latencyMs: number;
+          createdAt: string;
+        }[];
+        rules?: {
+          id: string;
+          name: string;
+          signalType: string;
+          condition: string;
+          threshold?: string;
+          action: 'allow' | 'review' | 'block';
+          status: 'Active' | 'Paused';
+          updatedAt: string;
+        }[];
+        policyConfig?: ShieldEngineConfig;
+        telegramConfig?: TelegramAlertConfig;
+        tenantKeys?: {
+          id: string;
+          courierName: string;
+          maskedPreview?: string;
+          maskedKeyPreview?: string;
+          dailyLimit: number;
+          usageCount?: number;
+          usedToday?: number;
+          status: string;
+        }[];
         quota?: {
           dailyLimit: number;
           used: number;
@@ -889,7 +948,7 @@ export class FraudShieldService {
         verificationPolicy?: {
           preferredChannel: 'sms' | 'whatsapp' | 'email';
           fallbackOrder: ('sms' | 'whatsapp' | 'email')[];
-          requireFor: 'REVIEW_HIGH_BLOCK' | 'HIGH_BLOCK_ONLY' | 'BLOCK_ONLY';
+          requireFor: 'REVIEW_HIGH_BLOCK' | 'HIGH_BLOCK_ONLY' | 'BLOCK_ONLY' | 'REVIEW_ONLY';
           enableManualFallback: boolean;
         };
         providerCatalog?: RiskDataProvider[];
@@ -897,6 +956,113 @@ export class FraudShieldService {
 
       if (data.quota) {
         this.quotaSummary.set(data.quota);
+        this.totalChecksToday.set(data.quota.used);
+      }
+
+      if (data.policyConfig) {
+        this.engineConfig.update((prev) => ({
+          ...prev,
+          ...data.policyConfig,
+        }));
+      }
+
+      if (data.telegramConfig) {
+        this.telegramConfig.set(data.telegramConfig);
+      }
+
+      if (Array.isArray(data.tenantKeys)) {
+        this.tenantOwnKeys.set(
+          data.tenantKeys
+            .filter((k) => k.status !== 'revoked')
+            .map((k) => ({
+              id: k.id,
+              courierName: k.courierName,
+              maskedKeyPreview: k.maskedKeyPreview ?? k.maskedPreview ?? '••••',
+              dailyLimit: Number(k.dailyLimit ?? 250),
+              usedToday: Number(k.usedToday ?? k.usageCount ?? 0),
+              status: k.status,
+            })),
+        );
+      }
+
+      if (Array.isArray(data.rules) && data.rules.length > 0) {
+        this.detectionRules.set(
+          data.rules.map((r) => ({
+            id: r.id,
+            name: r.name,
+            signalType:
+              r.signalType === 'Device / Browser'
+                ? 'Device'
+                : r.signalType === 'Shared Network'
+                  ? 'Network'
+                  : r.signalType === 'IP / VPN'
+                    ? 'IP / Network'
+                    : 'Courier',
+            condition: r.condition,
+            riskImpact: r.action === 'block' ? 'HIGH' : r.action === 'review' ? 'MEDIUM' : 'LOW',
+            action: r.action === 'block' ? 'BLOCK' : r.action === 'review' ? 'REVIEW' : 'ALLOW',
+            status: r.status,
+            updatedAtLabel: r.updatedAt ? new Date(r.updatedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Synced',
+          })),
+        );
+      }
+
+      if (Array.isArray(data.events) && data.events.length > 0) {
+        const formatShort = (iso: string) =>
+          new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+        this.recentDetections.set(
+          data.events.slice(0, 30).map((ev) => ({
+            id: ev.id,
+            timeLabel: formatShort(ev.createdAt),
+            phone: ev.maskedPhone,
+            maskedPhone: ev.maskedPhone,
+            courier: ev.courierSummary?.[0]?.courier || 'BD Courier',
+            category: ev.categories.includes('shared_network_risk')
+              ? 'shared_network'
+              : ev.categories.includes('vpn_proxy_risk')
+                ? 'ip_network'
+                : ev.categories.includes('device_risk')
+                  ? 'device_browser'
+                  : 'phone_courier',
+            reason: (ev.reasons[0] || ev.dataStatus || 'Risk evaluation').replace(/_/g, ' '),
+            riskScore: ev.riskScore,
+            severity: ev.riskScore >= 70 ? 'HIGH' : ev.riskScore >= 42 ? 'MEDIUM' : 'LOW',
+            actionLabel: ev.decision === 'block' ? 'Block' : ev.decision === 'allow' ? 'Allow' : 'Review',
+            customerId: `CUS-${ev.maskedPhone.replace(/\D/g, '').slice(-4) || '0000'}`,
+          })),
+        );
+
+        const queueEvents = data.events.filter((e) => e.decision === 'review' || e.decision === 'block');
+        if (queueEvents.length > 0) {
+          this.reviewQueue.set(
+            queueEvents.slice(0, 25).map((ev, idx) => ({
+              id: `rq_${ev.id}`,
+              orderId: `#ORD-${103500 - idx}`,
+              customerId: `CUS-${ev.maskedPhone.replace(/\D/g, '').slice(-4) || '0000'}`,
+              customerName: 'BD Customer',
+              phone: ev.maskedPhone,
+              maskedPhone: ev.maskedPhone,
+              email: 'cust***@gmail.com',
+              riskScore: ev.riskScore,
+              riskLevel: ev.riskScore >= 70 ? 'HIGH' : ev.riskScore >= 42 ? 'MEDIUM' : 'LOW',
+              keySignals: (ev.reasons || []).slice(0, 3).map((s) => s.replace(/_/g, ' ')),
+              source: ev.mode === 'checkout' ? 'Auto Rule' : 'Live Check',
+              queueAgeLabel: `${ev.latencyMs} ms`,
+              queueTimestamp: formatShort(ev.createdAt),
+              status: ev.decision === 'block' ? 'Blocked' : 'In Review',
+              codAmountBdt: 0,
+              courier: ev.courierSummary?.[0]?.courier || 'BD Courier',
+              deliveryRatePct: ev.successRate,
+              totalOrders: ev.totalOrders,
+              deliveredOrders: ev.totalDelivery,
+              failedOrders: ev.totalCancel,
+              locationIp: 'Dhaka, BD',
+              networkIsp: 'Hashed Network Edge',
+              deviceLabel: 'Client Signal',
+            })),
+          );
+        }
       }
 
       if (Array.isArray(data.providerCatalog) && data.providerCatalog.length > 0) {
@@ -953,6 +1119,7 @@ export class FraudShieldService {
     const tenantId = this.saas.activeTenant()?.id || 'default_store';
     try {
       const headers = await this.getAuthHeaders();
+      const clientSignals = await collectCheckoutClientSignals();
       if (headers['Authorization']) {
         try {
           const resp = await fetch('/api/v1/fraud/check', {
@@ -963,8 +1130,17 @@ export class FraudShieldService {
               tenantId,
               mode: 'admin',
               forceRefresh: true,
+              deviceProviderId: clientSignals.deviceProviderId,
+              browserSignalId: clientSignals.browserSignalId,
+              bot: clientSignals.bot,
+              incognito: clientSignals.incognito,
+              privacyBrowser: clientSignals.privacyBrowser,
             }),
           });
+          if (resp.status === 429 || resp.status === 400) {
+            const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errJson.error || `Fraud check rejected (HTTP ${resp.status})`);
+          }
           if (resp.ok) {
             const srv = (await resp.json()) as {
               canonicalPhone: string;
@@ -1125,10 +1301,34 @@ export class FraudShieldService {
             this.activeLiveResult.set(result);
             this.checkHistory.update((list) => [result, ...list.slice(0, 14)]);
             this.totalChecksToday.update((n) => n + 1);
+            this.recentDetections.update((list) => [
+              {
+                id: `det_${Date.now()}`,
+                timeLabel: 'Just now',
+                phone: result.phone,
+                maskedPhone: result.maskedPhone,
+                courier: primaryProvider,
+                category: 'phone_courier',
+                reason: result.keySignals[0]?.label || result.summaryText,
+                riskScore: result.riskScore,
+                severity: result.riskLevel,
+                actionLabel:
+                  result.recommendedDecision === 'ALLOW'
+                    ? 'Allow'
+                    : result.recommendedDecision === 'BLOCK'
+                      ? 'Block'
+                      : 'Review',
+                customerId: result.customerOverview.customerId,
+              },
+              ...list.slice(0, 29),
+            ]);
             return result;
           }
-        } catch {
-          // Fall through to TenantAdmin lookup fallback
+        } catch (err) {
+          if (err instanceof Error && (err.message.includes('quota') || err.message.includes('Invalid'))) {
+            throw err;
+          }
+          // Fall through only when network/server endpoint unreachable
         }
       }
       let apiRes: FraudCheckResult | null = null;
@@ -1565,9 +1765,24 @@ export class FraudShieldService {
     }
   }
 
-  /** Persists Shield Engine Config to local signal + Firestore tenant fraudPublicConfig */
+  /** Persists Shield Engine Config to backend fraud policy + Firestore tenant fraudPublicConfig */
   async saveEngineConfig(next: ShieldEngineConfig): Promise<void> {
     this.engineConfig.set(next);
+    const tenantId = this.saas.activeTenant()?.id;
+    if (tenantId) {
+      try {
+        const headers = await this.getAuthHeaders();
+        if (headers['Authorization']) {
+          await fetch('/api/v1/fraud/policy', {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({ tenantId, ...next }),
+          });
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
     try {
       await this.tenantContent.saveFraudShieldRules({
         enabled: next.enableAutomatedShield,
@@ -1582,33 +1797,178 @@ export class FraudShieldService {
     }
   }
 
+  async saveTelegramConfig(payload: {
+    enabled: boolean;
+    botToken?: string;
+    chatId: string;
+    notifyNewOrder: boolean;
+    notifyIncompleteOrder: boolean;
+    notifyBlockedFraud: boolean;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const tenantId = this.saas.activeTenant()?.id;
+    if (!tenantId) return { ok: false, error: 'Store workspace not selected.' };
+    try {
+      const headers = await this.getAuthHeaders();
+      if (!headers['Authorization']) return { ok: false, error: 'Authentication required.' };
+      const resp = await fetch('/api/v1/fraud/telegram', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          tenantId,
+          enabled: payload.enabled,
+          ...(payload.botToken?.trim() ? { botToken: payload.botToken.trim() } : {}),
+          chatId: payload.chatId.trim(),
+          notifyNewOrder: payload.notifyNewOrder,
+          notifyIncompleteOrder: payload.notifyIncompleteOrder,
+          notifyBlockedFraud: payload.notifyBlockedFraud,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        telegramConfig?: TelegramAlertConfig;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Failed to save Telegram settings.' };
+      }
+      if (data.telegramConfig) {
+        this.telegramConfig.set(data.telegramConfig);
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while saving Telegram config.' };
+    }
+  }
+
+  async sendTestTelegramAlert(): Promise<{ ok: boolean; error?: string }> {
+    const tenantId = this.saas.activeTenant()?.id;
+    if (!tenantId) return { ok: false, error: 'Store workspace not selected.' };
+    try {
+      const headers = await this.getAuthHeaders();
+      if (!headers['Authorization']) return { ok: false, error: 'Authentication required.' };
+      const resp = await fetch('/api/v1/fraud/telegram/test', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ tenantId }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      return { ok: Boolean(resp.ok && data.ok), error: data.error };
+    } catch {
+      return { ok: false, error: 'Could not reach Telegram alert endpoint.' };
+    }
+  }
+
+  async addTenantOwnCourierKey(keyValue: string, dailyLimit = 250): Promise<{ ok: boolean; error?: string }> {
+    const tenantId = this.saas.activeTenant()?.id;
+    if (!tenantId) return { ok: false, error: 'Store workspace not selected.' };
+    try {
+      const headers = await this.getAuthHeaders();
+      if (!headers['Authorization']) return { ok: false, error: 'Authentication required.' };
+      const resp = await fetch('/api/v1/fraud/tenant-keys', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ tenantId, keyValue: keyValue.trim(), dailyLimit }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Failed to save courier token.' };
+      }
+      await this.hydrateFromBackend(tenantId);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while saving courier token.' };
+    }
+  }
+
+  async revokeTenantOwnCourierKey(keyId: string): Promise<{ ok: boolean; error?: string }> {
+    const tenantId = this.saas.activeTenant()?.id;
+    if (!tenantId) return { ok: false, error: 'Store workspace not selected.' };
+    try {
+      const headers = await this.getAuthHeaders();
+      if (!headers['Authorization']) return { ok: false, error: 'Authentication required.' };
+      const resp = await fetch(
+        `/api/v1/fraud/tenant-keys/${encodeURIComponent(keyId)}?tenantId=${encodeURIComponent(tenantId)}`,
+        { method: 'DELETE', headers },
+      );
+      if (!resp.ok) {
+        return { ok: false, error: 'Unable to revoke token.' };
+      }
+      await this.hydrateFromBackend(tenantId);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while revoking token.' };
+    }
+  }
+
   toggleRuleStatus(ruleId: string): void {
+    let nextStatus: 'Active' | 'Paused' = 'Active';
     this.detectionRules.update((rules) =>
-      rules.map((r) =>
-        r.id === ruleId
-          ? {
-              ...r,
-              status: r.status === 'Active' ? 'Paused' : 'Active',
-              updatedAtLabel: 'Just now',
-            }
-          : r,
-      ),
+      rules.map((r) => {
+        if (r.id !== ruleId) return r;
+        nextStatus = r.status === 'Active' ? 'Paused' : 'Active';
+        return {
+          ...r,
+          status: nextStatus,
+          updatedAtLabel: 'Just now',
+        };
+      }),
     );
+    const tenantId = this.saas.activeTenant()?.id;
+    if (tenantId) {
+      void this.getAuthHeaders().then((headers) => {
+        if (!headers['Authorization']) return;
+        return fetch(`/api/v1/fraud/rules/${encodeURIComponent(ruleId)}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ tenantId, status: nextStatus }),
+        });
+      });
+    }
   }
 
   addDetectionRule(rule: Omit<DetectionRule, 'id' | 'updatedAtLabel'>): void {
+    const tempId = `rule_${Date.now()}`;
     this.detectionRules.update((rules) => [
       {
         ...rule,
-        id: `rule_${Date.now()}`,
+        id: tempId,
         updatedAtLabel: 'Just now',
       },
       ...rules,
     ]);
+    const tenantId = this.saas.activeTenant()?.id;
+    if (tenantId) {
+      void this.getAuthHeaders().then(async (headers) => {
+        if (!headers['Authorization']) return;
+        const resp = await fetch('/api/v1/fraud/rules', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ tenantId, ...rule }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { rule?: { id: string } };
+          if (data.rule?.id) {
+            this.detectionRules.update((list) =>
+              list.map((r) => (r.id === tempId ? { ...r, id: data.rule!.id } : r)),
+            );
+          }
+        }
+      });
+    }
   }
 
   deleteDetectionRule(ruleId: string): void {
     this.detectionRules.update((rules) => rules.filter((r) => r.id !== ruleId));
+    const tenantId = this.saas.activeTenant()?.id;
+    if (tenantId) {
+      void this.getAuthHeaders().then((headers) => {
+        if (!headers['Authorization']) return;
+        return fetch(
+          `/api/v1/fraud/rules/${encodeURIComponent(ruleId)}?tenantId=${encodeURIComponent(tenantId)}`,
+          { method: 'DELETE', headers },
+        );
+      });
+    }
   }
 
   /** Verification Channel state mutations (guarded by allowedBySuperAdmin + secretConfigured) */

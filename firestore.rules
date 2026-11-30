@@ -66,7 +66,7 @@ service cloud.firestore {
     function isStaffListed(data) {
       return isVerified() && (
         data.ownerUid == request.auth.uid ||
-        (data.staffUids is list && data.staffUids.size() <= 10 && request.auth.uid in data.staffUids)
+        request.auth.uid in data.staffUids
       );
     }
 
@@ -303,28 +303,55 @@ service cloud.firestore {
       return data.keys().hasAll(['tenantId', 'ownerUid', 'ownerEmail', 'updatedAt']) &&
         data.keys().hasOnly([
           'tenantId', 'ownerUid', 'ownerEmail', 'ownerPhone', 'fraudApiKey',
-          'steadfastApiKey', 'steadfastSecretKey', 'pathaoClientId', 'pathaoClientSecret',
-          'bkashAppKey', 'bkashAppSecret', 'nagadMerchantId', 'sslcommerzStoreId',
-          'smsApiKey', 'smsSenderId', 'metaCapiAccessToken', 'metaTestEventCode', 'tiktokAccessToken', 'updatedAt'
+          'redxBearerToken', 'steadfastApiKey', 'steadfastSecretKey',
+          'pathaoClientId', 'pathaoClientSecret', 'pathaoUsername', 'pathaoPassword',
+          'carrybeeClientId', 'carrybeeClientSecret', 'carrybeeClientContext',
+          'aamarpayStoreId', 'aamarpaySignatureKey',
+          'bkashAppKey', 'bkashAppSecret', 'bkashUsername', 'bkashPassword',
+          'nagadMerchantId', 'nagadPublicKey', 'nagadPrivateKey',
+          'sslcommerzStoreId', 'sslcommerzStorePassword',
+          'banglaQrMerchantId', 'banglaQrTerminalId', 'banglaQrApiKey', 'banglaQrApiSecret',
+          'customGatewaySecretsJson',
+          'smsApiKey', 'smsSenderId', 'metaCapiAccessToken', 'metaTestEventCode',
+          'tiktokAccessToken', 'tiktokTestEventCode', 'updatedAt'
         ]) &&
         data.tenantId == tenantId &&
         isValidId(data.ownerUid) &&
         data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
         (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 24)) &&
         (!('fraudApiKey' in data) || (data.fraudApiKey is string && data.fraudApiKey.size() <= 256)) &&
+        (!('redxBearerToken' in data) || (data.redxBearerToken is string && data.redxBearerToken.size() <= 512)) &&
         (!('steadfastApiKey' in data) || (data.steadfastApiKey is string && data.steadfastApiKey.size() <= 256)) &&
         (!('steadfastSecretKey' in data) || (data.steadfastSecretKey is string && data.steadfastSecretKey.size() <= 256)) &&
         (!('pathaoClientId' in data) || (data.pathaoClientId is string && data.pathaoClientId.size() <= 160)) &&
         (!('pathaoClientSecret' in data) || (data.pathaoClientSecret is string && data.pathaoClientSecret.size() <= 256)) &&
+        (!('pathaoUsername' in data) || (data.pathaoUsername is string && data.pathaoUsername.size() <= 160)) &&
+        (!('pathaoPassword' in data) || (data.pathaoPassword is string && data.pathaoPassword.size() <= 256)) &&
+        (!('carrybeeClientId' in data) || (data.carrybeeClientId is string && data.carrybeeClientId.size() <= 160)) &&
+        (!('carrybeeClientSecret' in data) || (data.carrybeeClientSecret is string && data.carrybeeClientSecret.size() <= 256)) &&
+        (!('carrybeeClientContext' in data) || (data.carrybeeClientContext is string && data.carrybeeClientContext.size() <= 256)) &&
+        (!('aamarpayStoreId' in data) || (data.aamarpayStoreId is string && data.aamarpayStoreId.size() <= 160)) &&
+        (!('aamarpaySignatureKey' in data) || (data.aamarpaySignatureKey is string && data.aamarpaySignatureKey.size() <= 256)) &&
         (!('bkashAppKey' in data) || (data.bkashAppKey is string && data.bkashAppKey.size() <= 256)) &&
         (!('bkashAppSecret' in data) || (data.bkashAppSecret is string && data.bkashAppSecret.size() <= 256)) &&
+        (!('bkashUsername' in data) || (data.bkashUsername is string && data.bkashUsername.size() <= 160)) &&
+        (!('bkashPassword' in data) || (data.bkashPassword is string && data.bkashPassword.size() <= 256)) &&
         (!('nagadMerchantId' in data) || (data.nagadMerchantId is string && data.nagadMerchantId.size() <= 160)) &&
+        (!('nagadPublicKey' in data) || (data.nagadPublicKey is string && data.nagadPublicKey.size() <= 512)) &&
+        (!('nagadPrivateKey' in data) || (data.nagadPrivateKey is string && data.nagadPrivateKey.size() <= 512)) &&
         (!('sslcommerzStoreId' in data) || (data.sslcommerzStoreId is string && data.sslcommerzStoreId.size() <= 160)) &&
+        (!('sslcommerzStorePassword' in data) || (data.sslcommerzStorePassword is string && data.sslcommerzStorePassword.size() <= 256)) &&
+        (!('banglaQrMerchantId' in data) || (data.banglaQrMerchantId is string && data.banglaQrMerchantId.size() <= 160)) &&
+        (!('banglaQrTerminalId' in data) || (data.banglaQrTerminalId is string && data.banglaQrTerminalId.size() <= 64)) &&
+        (!('banglaQrApiKey' in data) || (data.banglaQrApiKey is string && data.banglaQrApiKey.size() <= 256)) &&
+        (!('banglaQrApiSecret' in data) || (data.banglaQrApiSecret is string && data.banglaQrApiSecret.size() <= 256)) &&
+        (!('customGatewaySecretsJson' in data) || (data.customGatewaySecretsJson is string && data.customGatewaySecretsJson.size() <= 4000)) &&
         (!('smsApiKey' in data) || (data.smsApiKey is string && data.smsApiKey.size() <= 256)) &&
         (!('smsSenderId' in data) || (data.smsSenderId is string && data.smsSenderId.size() <= 64)) &&
         (!('metaCapiAccessToken' in data) || (data.metaCapiAccessToken is string && data.metaCapiAccessToken.size() <= 512)) &&
         (!('metaTestEventCode' in data) || (data.metaTestEventCode is string && data.metaTestEventCode.size() <= 64)) &&
         (!('tiktokAccessToken' in data) || (data.tiktokAccessToken is string && data.tiktokAccessToken.size() <= 512)) &&
+        (!('tiktokTestEventCode' in data) || (data.tiktokTestEventCode is string && data.tiktokTestEventCode.size() <= 64)) &&
         data.updatedAt is timestamp;
     }
 
@@ -491,8 +518,12 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'orderId', 'eventName', 'eventValue', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'tenantId', 'ownerUid', 'staffUids', 'orderId', 'orderNumber',
-          'pixelId', 'eventName', 'eventValue', 'currency', 'status', 'fbp', 'fbc',
-          'lastResponse', 'createdAt', 'updatedAt'
+          'pixelId', 'eventName', 'eventId', 'eventValue', 'currency', 'status',
+          'isolationEnabled', 'delayCapiUntil', 'customerName', 'customerPhone', 'customerEmail',
+          'fbp', 'fbc', 'clientIp', 'clientUserAgent', 'eventSourceUrl',
+          'eventTime', 'confirmedAt', 'sentAt', 'nextRetryAt', 'retryCount',
+          'lastError', 'lastResponse', 'fbtraceId', 'lastHttpStatus', 'dispatchAttempts',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.tenantId == tenantId &&
@@ -502,12 +533,33 @@ service cloud.firestore {
         (!('orderNumber' in data) || (data.orderNumber is string && data.orderNumber.size() <= 40)) &&
         (!('pixelId' in data) || (data.pixelId is string && data.pixelId.size() <= 64)) &&
         data.eventName == 'Purchase' &&
+        (!('eventId' in data) || (data.eventId is string && data.eventId.size() <= 160)) &&
         data.eventValue is number && data.eventValue >= 0 &&
         (!('currency' in data) || (data.currency is string && data.currency.size() <= 8)) &&
-        data.status in ['HELD', 'PENDING_SEND', 'SENT', 'FAILED'] &&
-        (!('fbp' in data) || (data.fbp is string && data.fbp.size() <= 160)) &&
-        (!('fbc' in data) || (data.fbc is string && data.fbc.size() <= 160)) &&
+        data.status in [
+          'held', 'queued', 'sending', 'sent', 'retryable_failed', 'permanent_failed', 'suppressed',
+          'HELD', 'PENDING_SEND', 'SENT', 'FAILED'
+        ] &&
+        (!('isolationEnabled' in data) || data.isolationEnabled is bool) &&
+        (!('delayCapiUntil' in data) || data.delayCapiUntil in ['order_confirm', 'delivery_confirm']) &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 128)) &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32)) &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 160)) &&
+        (!('fbp' in data) || (data.fbp is string && data.fbp.size() <= 200)) &&
+        (!('fbc' in data) || (data.fbc is string && data.fbc.size() <= 200)) &&
+        (!('clientIp' in data) || (data.clientIp is string && data.clientIp.size() <= 64)) &&
+        (!('clientUserAgent' in data) || (data.clientUserAgent is string && data.clientUserAgent.size() <= 400)) &&
+        (!('eventSourceUrl' in data) || (data.eventSourceUrl is string && data.eventSourceUrl.size() <= 500)) &&
+        (!('eventTime' in data) || (data.eventTime is string && data.eventTime.size() <= 40)) &&
+        (!('confirmedAt' in data) || (data.confirmedAt is string && data.confirmedAt.size() <= 40)) &&
+        (!('sentAt' in data) || (data.sentAt is string && data.sentAt.size() <= 40)) &&
+        (!('nextRetryAt' in data) || (data.nextRetryAt is string && data.nextRetryAt.size() <= 40)) &&
+        (!('retryCount' in data) || (data.retryCount is number && data.retryCount >= 0 && data.retryCount <= 50)) &&
+        (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 300)) &&
         (!('lastResponse' in data) || (data.lastResponse is string && data.lastResponse.size() <= 300)) &&
+        (!('fbtraceId' in data) || (data.fbtraceId is string && data.fbtraceId.size() <= 128)) &&
+        (!('lastHttpStatus' in data) || (data.lastHttpStatus is number && data.lastHttpStatus >= 0 && data.lastHttpStatus <= 999)) &&
+        (!('dispatchAttempts' in data) || isBoundedMapList(data.dispatchAttempts, 12)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -893,9 +945,141 @@ service cloud.firestore {
         data.tenantId == tenantId &&
         isValidId(data.ownerUid) &&
         (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
-        data.type in ['NEW_ORDER', 'LOW_STOCK', 'BILLING_APPROVED', 'PIXEL_SENT', 'SYSTEM'] &&
+        data.type in ['NEW_ORDER', 'LOW_STOCK', 'BILLING_APPROVED', 'PIXEL_SENT', 'FRAUD_ALERT', 'INCOMPLETE_LEAD', 'PLATFORM_BROADCAST', 'SYSTEM'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         data.body is string && data.body.size() <= 300 &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCustomerBroadcast(data, tenantId) {
+      return data.keys().hasAll(['id', 'tenantId', 'ownerUid', 'title', 'body', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'title', 'body',
+          'badgeText', 'actionUrl', 'actionLabel', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 360 &&
+        (!('badgeText' in data) || (data.badgeText is string && data.badgeText.size() <= 32)) &&
+        (!('actionUrl' in data) || (data.actionUrl is string && data.actionUrl.size() <= 300)) &&
+        (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 48)) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaignContent(c) {
+      return c is map &&
+        c.keys().hasAll([
+          'bannerShape', 'headline', 'headlineAlign', 'message', 'messageAlign',
+          'textAlign', 'widthPx', 'showCoupon', 'couponAlign', 'showButton',
+          'buttonStyle', 'buttonAlign'
+        ]) &&
+        c.keys().hasOnly([
+          'bannerShape', 'imageUrl', 'headline', 'headlineAlign', 'message', 'messageAlign',
+          'textAlign', 'widthPx', 'showCoupon', 'couponCode', 'couponAlign', 'showButton',
+          'buttonText', 'buttonTarget', 'buttonColor', 'buttonStyle', 'buttonAlign'
+        ]) &&
+        c.bannerShape in ['16:9', '2:1', '3:2', '4:3', '1:1', '4:5'] &&
+        (!('imageUrl' in c) || (c.imageUrl is string && c.imageUrl.size() <= 200000)) &&
+        c.headline is string && c.headline.size() <= 80 &&
+        c.headlineAlign in ['left', 'center', 'right'] &&
+        c.message is string && c.message.size() <= 200 &&
+        c.messageAlign in ['left', 'center', 'right'] &&
+        c.textAlign in ['left', 'center', 'right'] &&
+        c.widthPx is number && c.widthPx >= 240 && c.widthPx <= 720 &&
+        c.showCoupon is bool &&
+        (!('couponCode' in c) || (c.couponCode is string && c.couponCode.size() <= 32)) &&
+        c.couponAlign in ['left', 'center', 'right'] &&
+        c.showButton is bool &&
+        (!('buttonText' in c) || (c.buttonText is string && c.buttonText.size() <= 48)) &&
+        (!('buttonTarget' in c) || (c.buttonTarget is string && c.buttonTarget.size() <= 240)) &&
+        (!('buttonColor' in c) || (c.buttonColor is string && c.buttonColor.size() <= 24)) &&
+        c.buttonStyle in ['solid', 'outline', 'text'] &&
+        c.buttonAlign in ['left', 'center', 'right'];
+    }
+
+    function isValidCampaignTargeting(t) {
+      return t is map &&
+        t.keys().hasAll([
+          'showTrigger', 'waitSeconds', 'wherePages', 'whoAudience',
+          'showAgain', 'stayAwayAfterCloseDays'
+        ]) &&
+        t.keys().hasOnly([
+          'showTrigger', 'waitSeconds', 'wherePages', 'customPagePattern',
+          'whoAudience', 'showAgain', 'stayAwayAfterCloseDays', 'startsAt', 'endsAt'
+        ]) &&
+        t.showTrigger in ['after_seconds', 'immediately', 'exit_intent', 'scroll'] &&
+        t.waitSeconds is number && t.waitSeconds >= 0 && t.waitSeconds <= 300 &&
+        t.wherePages in ['all', 'home', 'products', 'custom'] &&
+        (!('customPagePattern' in t) || (t.customPagePattern is string && t.customPagePattern.size() <= 120)) &&
+        t.whoAudience in ['everyone', 'new_visitors', 'returning', 'logged_in'] &&
+        t.showAgain in ['once_ever', 'once_per_session', 'once_per_day', 'every_visit'] &&
+        t.stayAwayAfterCloseDays is number && t.stayAwayAfterCloseDays >= 0 && t.stayAwayAfterCloseDays <= 365 &&
+        (!('startsAt' in t) || (t.startsAt is string && t.startsAt.size() <= 40)) &&
+        (!('endsAt' in t) || (t.endsAt is string && t.endsAt.size() <= 40));
+    }
+
+    function isValidVisitorCampaign(data, tenantId) {
+      return data.keys().hasAll([
+          'id', 'tenantId', 'ownerUid', 'name', 'status', 'format',
+          'content', 'targeting', 'shownCount', 'clickedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenantId', 'ownerUid', 'staffUids', 'name', 'status', 'format',
+          'content', 'targeting', 'shownCount', 'clickedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerUid) &&
+        (!('staffUids' in data) || isBoundedStringList(data.staffUids, 10)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.status in ['draft', 'active', 'paused', 'scheduled', 'expired'] &&
+        data.format in ['centred_dialog', 'corner_toast'] &&
+        isValidCampaignContent(data.content) &&
+        isValidCampaignTargeting(data.targeting) &&
+        data.shownCount is int && data.shownCount >= 0 &&
+        data.clickedCount is int && data.clickedCount >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformBroadcast(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'targetType', 'recipientsCount', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'body', 'targetType', 'targetPackageId', 'targetTenantId',
+          'targetLabel', 'recipientsCount', 'createdByUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 300 &&
+        data.targetType in ['ALL', 'PACKAGE', 'STORE'] &&
+        (!('targetPackageId' in data) || (data.targetPackageId is string && data.targetPackageId.size() <= 64)) &&
+        (!('targetTenantId' in data) || (data.targetTenantId is string && data.targetTenantId.size() <= 128)) &&
+        (!('targetLabel' in data) || (data.targetLabel is string && data.targetLabel.size() <= 120)) &&
+        data.recipientsCount is number && data.recipientsCount >= 0 &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSuperAdminNotification(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'body', 'targetTab', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'type', 'title', 'body', 'tenantId', 'tenantName',
+          'actorUid', 'targetTab', 'isRead', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.type in ['NEW_STORE', 'BILLING_REQUEST', 'SUPPORT_TICKET', 'FRAUD_EVENT', 'DOMAIN_UPDATE', 'SYSTEM'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 360 &&
+        (!('tenantId' in data) || (data.tenantId is string && data.tenantId.size() <= 128)) &&
+        (!('tenantName' in data) || (data.tenantName is string && data.tenantName.size() <= 80)) &&
+        (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+        data.targetTab in ['overview', 'tenants', 'billing', 'fraud_hub', 'notifications_hub', 'support'] &&
         data.isRead is bool &&
         data.createdAt is timestamp;
     }
@@ -1036,7 +1220,7 @@ service cloud.firestore {
     // TENANTS (Public Non-PII Config + Storefront Builder State)
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId);
-      allow list: if resource.data.active == true || (isVerified() && (resource.data.ownerUid == request.auth.uid || (resource.data.staffUids is list && request.auth.uid in resource.data.staffUids))) || isBootstrappedAdmin();
+      allow list: if resource.data.active == true || (isVerified() && (resource.data.ownerUid == request.auth.uid || request.auth.uid in resource.data.staffUids)) || isBootstrappedAdmin();
 
       // Signup creates store in TRIAL with empty grants/unlocks and verified package
       allow create: if isValidId(tenantId) &&
@@ -1061,7 +1245,9 @@ service cloud.firestore {
                 (!('freeTrialEnabled' in get(/databases/$(database)/documents/platformSettings/global).data) ||
                   get(/databases/$(database)/documents/platformSettings/global).data.freeTrialEnabled == true) &&
                 incoming().packageId == (
-                  'trialPackageId' in get(/databases/$(database)/documents/platformSettings/global).data
+                  ('trialPackageId' in get(/databases/$(database)/documents/platformSettings/global).data &&
+                    get(/databases/$(database)/documents/platformSettings/global).data.trialPackageId is string &&
+                    get(/databases/$(database)/documents/platformSettings/global).data.trialPackageId.size() > 0)
                     ? get(/databases/$(database)/documents/platformSettings/global).data.trialPackageId
                     : 'starter'
                 )
@@ -1317,7 +1503,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
           tenantDoc(tenantId).active == true &&
           incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
-          incoming().status == 'HELD' &&
+          incoming().status in ['held', 'queued', 'HELD', 'PENDING_SEND'] &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(tenantId) && isValidId(eventId) && isVerified() &&
@@ -1327,8 +1513,13 @@ service cloud.firestore {
           incoming().ownerUid == existing().ownerUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
+          (isAdmin() || !(existing().status in ['sent', 'SENT'])) &&
           (isTenantStaff(tenantId) || isAdmin()) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastResponse', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'pixelId', 'eventId', 'confirmedAt', 'sentAt',
+            'retryCount', 'nextRetryAt', 'lastError', 'lastResponse',
+            'fbtraceId', 'lastHttpStatus', 'dispatchAttempts', 'updatedAt'
+          ]);
         allow delete: if isValidId(tenantId) && isValidId(eventId) && isAdmin();
       }
 
@@ -1645,7 +1836,7 @@ service cloud.firestore {
           incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
           incoming().isRead == false &&
           incoming().createdAt == request.time && (
-            incoming().type == 'NEW_ORDER' || isTenantStaff(tenantId) || isAdmin()
+            incoming().type in ['NEW_ORDER', 'FRAUD_ALERT', 'INCOMPLETE_LEAD'] || isTenantStaff(tenantId) || isAdmin()
           );
         allow update: if isValidId(tenantId) && isValidId(notificationId) && isVerified() &&
           isValidTenantNotification(incoming(), tenantId) &&
@@ -1657,6 +1848,111 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
         allow delete: if isValidId(tenantId) && isValidId(notificationId) && (isTenantStaff(tenantId) || isAdmin());
       }
+
+      // -----------------------------------------------------------------------
+      // CUSTOMER PUSH BROADCASTS (Public storefront announcements, zero PII)
+      // -----------------------------------------------------------------------
+      match /customerBroadcasts/{broadcastId} {
+        allow get: if isValidId(tenantId) && isValidId(broadcastId) &&
+          (resource.data.active == true || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.active == true || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(broadcastId) && isVerified() &&
+          isValidCustomerBroadcast(incoming(), tenantId) &&
+          incoming().id == broadcastId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(broadcastId) && isVerified() &&
+          isValidCustomerBroadcast(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow delete: if isValidId(tenantId) && isValidId(broadcastId) && (isTenantStaff(tenantId) || isAdmin());
+      }
+
+      // -----------------------------------------------------------------------
+      // VISITOR CAMPAIGNS (Popup & Toast Offers, Zero PII, Atomic Metric Increments)
+      // -----------------------------------------------------------------------
+      match /campaigns/{campaignId} {
+        allow get: if isValidId(tenantId) && isValidId(campaignId) &&
+          (resource.data.status in ['active', 'scheduled'] || isTenantStaff(tenantId) || isAdmin());
+        allow list: if resource.data.status in ['active', 'scheduled'] || isStaffListed(resource.data) || isBootstrappedAdmin();
+        allow create: if isValidId(tenantId) && isValidId(campaignId) && isVerified() &&
+          isValidVisitorCampaign(incoming(), tenantId) &&
+          incoming().id == campaignId &&
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          incoming().ownerUid == tenantDoc(tenantId).ownerUid &&
+          incoming().shownCount == 0 &&
+          incoming().clickedCount == 0 &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantStaff(tenantId) || isAdmin());
+        allow update: if isValidId(tenantId) && isValidId(campaignId) &&
+          isValidVisitorCampaign(incoming(), tenantId) &&
+          incoming().id == existing().id &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (isVerified() && (isTenantStaff(tenantId) || isAdmin())) ||
+            (
+              existing().status in ['active', 'scheduled'] &&
+              incoming().status == existing().status &&
+              incoming().name == existing().name &&
+              incoming().format == existing().format &&
+              incoming().content == existing().content &&
+              incoming().targeting == existing().targeting &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['shownCount', 'clickedCount', 'updatedAt']) &&
+              incoming().shownCount >= existing().shownCount &&
+              incoming().shownCount <= existing().shownCount + 1 &&
+              incoming().clickedCount >= existing().clickedCount &&
+              incoming().clickedCount <= existing().clickedCount + 1 &&
+              ((incoming().shownCount - existing().shownCount) + (incoming().clickedCount - existing().clickedCount) == 1)
+            )
+          );
+        allow delete: if isValidId(tenantId) && isValidId(campaignId) && isVerified() && (isTenantStaff(tenantId) || isAdmin());
+      }
+    }
+
+    // =========================================================================
+    // PLATFORM BROADCAST LOGS (Super Admin -> Store Admins)
+    // =========================================================================
+    match /platformBroadcasts/{broadcastId} {
+      allow get: if isValidId(broadcastId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(broadcastId) && isVerified() &&
+        isValidPlatformBroadcast(incoming()) &&
+        isAdmin() &&
+        incoming().id == broadcastId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(broadcastId) && isAdmin();
+    }
+
+    // =========================================================================
+    // SUPER ADMIN INCOMING NOTIFICATIONS (Store Activities -> Super Admin Inbox)
+    // =========================================================================
+    match /superAdminNotifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(notificationId) && isVerified() &&
+        isValidSuperAdminNotification(incoming()) &&
+        incoming().id == notificationId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(notificationId) && isVerified() && isAdmin() &&
+        isValidSuperAdminNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notificationId) && isAdmin();
     }
 
     // =========================================================================

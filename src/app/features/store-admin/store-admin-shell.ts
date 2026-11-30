@@ -6,10 +6,19 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { SwUpdate } from '@angular/service-worker';
 import { filter } from 'rxjs';
 import { FirebaseService } from '../../core/firebase/firebase.service';
-import { resolvePackageButtonStyle, resolvePackageVisual } from '../../core/models/saas.models';
+import {
+  resolvePackageButtonStyle,
+  resolvePackageVisual,
+  TenantNotification,
+  TenantNotificationType,
+} from '../../core/models/saas.models';
 import { AdminI18nService } from '../../core/services/admin-i18n.service';
 import { SaasStoreService } from '../../core/services/saas-store.service';
 import { ToastService } from '../../core/services/toast.service';
+import {
+  playNotificationChime,
+  triggerBrowserPushNotification,
+} from '../../core/utils/push-sound.util';
 import { PwaInstallButton } from '../../shared/pwa/pwa-install-button';
 import { BtnBubbles } from '../../shared/ui/btn-bubbles';
 import { TenantAdminService } from './services/tenant-admin.service';
@@ -62,6 +71,7 @@ interface NavSection {
 
       <!-- DESKTOP LEFT SIDEBAR (Lokzon Collapsible Sections + Rail 268px <-> 76px) -->
       <aside
+        [style.display]="tenantAdmin.fullscreenCustomizerOpen() ? 'none' : ''"
         [class]="
           (sidebarCollapsed() ? 'lg:w-[76px]' : 'lg:w-[268px]') +
           ' relative hidden lg:flex lg:shrink-0 lg:flex-col lg:justify-between border-r border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-neutral-950/80 backdrop-blur-md shadow-[4px_0_24px_rgba(15,23,42,0.03)] dark:shadow-none sticky top-0 h-screen z-40 overflow-visible transition-[width,background-color] duration-200'
@@ -133,21 +143,6 @@ interface NavSection {
               </div>
             }
           </div>
-
-          <!-- Store Switcher (if merchant owns multiple stores) -->
-          @if (!sidebarCollapsed() && saas.myTenants().length > 1) {
-            <div class="border-b border-slate-100 px-3 py-2">
-              <select
-                [value]="saas.activeTenant()?.id || ''"
-                (change)="switchTenant($any($event.target).value)"
-                class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900"
-              >
-                @for (t of saas.myTenants(); track t.id) {
-                  <option [value]="t.id">{{ t.name }} (/{{ t.slug }})</option>
-                }
-              </select>
-            </div>
-          }
 
           <!-- Lokzon Collapsible Section Navigation -->
           <nav [class]="(sidebarCollapsed() ? 'px-2 space-y-1.5' : 'px-3 space-y-3') + ' flex-1 overflow-y-auto py-3.5'">
@@ -299,7 +294,7 @@ interface NavSection {
                                     (click)="onNavAttempt($event, child.route, i18n.t(child.labelKey))"
                                     routerLinkActive
                                     #cRla="routerLinkActive"
-                                    [routerLinkActiveOptions]="{ exact: true }"
+                                    [routerLinkActiveOptions]="{ exact: child.route !== '/admin/campaigns' }"
                                     [class]="
                                       'group flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition-all duration-200 cursor-pointer ' +
                                       (isRouteLocked(child.route)
@@ -322,6 +317,10 @@ interface NavSection {
                                     </span>
                                     @if (isRouteLocked(child.route)) {
                                       <mat-icon class="!text-[13px] !w-3.5 !h-3.5 text-amber-600 dark:text-amber-400 shrink-0">lock</mat-icon>
+                                    } @else if (child.route === '/admin/campaigns') {
+                                      <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:bg-amber-400/20 dark:text-amber-300 shrink-0">
+                                        NEW
+                                      </span>
                                     }
                                   </a>
                                 </li>
@@ -503,29 +502,29 @@ interface NavSection {
       </aside>
 
       <!-- MAIN CONTENT COLUMN -->
-      <div class="relative z-10 flex-1 min-w-0 flex flex-col">
+      <div
+        [class]="
+          tenantAdmin.fullscreenCustomizerOpen()
+            ? 'relative z-[100] flex-1 min-w-0 flex flex-col'
+            : 'relative z-10 flex-1 min-w-0 flex flex-col'
+        "
+      >
         <!-- Frosted Top Utility Bar (Desktop & Mobile Glassmorphism Light + Dark) -->
-        <header class="sticky top-0 z-30 flex h-[64px] lg:h-[68px] items-center justify-between gap-2 border-b border-slate-200/75 dark:border-white/5 bg-white/75 dark:bg-neutral-950/80 backdrop-blur-md shadow-[0_1px_12px_rgba(15,23,42,0.03)] dark:shadow-none px-2.5 sm:px-5 lg:px-6 transition-colors duration-200">
-          <!-- Left Zone: Desktop Section Title Only | Mobile Menu + Store Logo + Store Name -->
-          <div class="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              (click)="mobileDrawerOpen.set(true)"
-              aria-label="Open menu drawer"
-              class="admin-icon-btn lg:hidden inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 shrink-0 transition-all"
-            >
-              <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
-            </button>
-
+        <header
+          [style.display]="tenantAdmin.fullscreenCustomizerOpen() ? 'none' : ''"
+          class="sticky top-0 z-30 flex h-[64px] lg:h-[68px] items-center justify-between gap-2 border-b border-slate-200/75 dark:border-white/5 bg-white/75 dark:bg-neutral-950/80 backdrop-blur-md shadow-[0_1px_12px_rgba(15,23,42,0.03)] dark:shadow-none px-4 sm:px-6 transition-colors duration-200"
+        >
+          <!-- Left Zone: Desktop Section Title Only | Mobile Crisp Brand Logo + Store Name -->
+          <div class="flex items-center gap-2.5 min-w-0">
             <!-- Mobile Store Logo Monogram + Store Name -->
             <a
               routerLink="/admin/dashboard"
-              class="lg:hidden flex items-center gap-2 min-w-0"
+              class="lg:hidden flex items-center gap-2.5 min-w-0"
             >
-              <span class="gradient-brand flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[11px] font-extrabold text-white shadow-xs">
+              <span class="gradient-brand flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-[9px] text-xs font-extrabold tracking-tight text-white shadow-xs">
                 {{ storeMonogram() }}
               </span>
-              <span class="text-sm font-bold tracking-tight text-slate-950 dark:text-white truncate max-w-[92px] sm:max-w-[160px]">
+              <span class="text-sm font-bold tracking-tight text-slate-950 dark:text-white truncate max-w-[140px] sm:max-w-[200px]">
                 {{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}
               </span>
             </a>
@@ -588,24 +587,24 @@ interface NavSection {
                 </span>
               </a>
 
-              <!-- Storefront Icon Button -->
+              <!-- Desktop Storefront Icon Button (Mobile lives inside slide-out drawer) -->
               <a
                 [routerLink]="['/store', t.slug]"
                 [title]="i18n.t('shell.view_store')"
                 aria-label="View storefront"
-                class="admin-icon-btn inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
+                class="admin-icon-btn hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
               >
                 <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">storefront</mat-icon>
               </a>
             }
 
-            <!-- Instant Language Switcher Icon Button -->
+            <!-- Desktop Instant Language Switcher Icon Button (Mobile lives inside slide-out drawer) -->
             <button
               type="button"
               (click)="i18n.toggleLang()"
               [title]="i18n.bi('Switch to বাংলা (Currently EN)', 'Switch to English (বর্তমান বাংলা)')"
               aria-label="Switch language"
-              class="admin-icon-btn inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
+              class="admin-icon-btn hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
             >
               <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">translate</mat-icon>
             </button>
@@ -626,20 +625,207 @@ interface NavSection {
               </mat-icon>
             </button>
 
-            <!-- Notifications Icon Button -->
-            <a
-              routerLink="/admin/notifications"
-              [title]="i18n.t('nav.notifications')"
-              aria-label="Notifications"
-              class="admin-icon-btn relative inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
-            >
-              <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">notifications_none</mat-icon>
-              @if (tenantAdmin.unreadNotificationCount() > 0) {
-                <span class="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-accent,#f37700)] px-1 font-mono text-[9.5px] font-bold text-white tabular-nums shadow-sm">
-                  {{ tenantAdmin.unreadNotificationCount() }}
-                </span>
+            <!-- Notifications Icon Button & Responsive Popover Bar -->
+            <div class="relative shrink-0">
+              <button
+                type="button"
+                (click)="toggleNotifPopover()"
+                [attr.aria-expanded]="notifPopoverOpen()"
+                [title]="i18n.t('nav.notifications')"
+                aria-label="Notifications"
+                class="admin-icon-btn relative inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all"
+                [class.border-[#032679]]="notifPopoverOpen()"
+              >
+                <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">notifications_none</mat-icon>
+                @if (tenantAdmin.unreadNotificationCount() > 0) {
+                  <span class="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-accent,#f37700)] px-1 font-mono text-[9.5px] font-bold text-white tabular-nums shadow-sm">
+                    {{ tenantAdmin.unreadNotificationCount() }}
+                  </span>
+                }
+              </button>
+
+              @if (notifPopoverOpen()) {
+                <!-- Invisible backdrop to close popover on outside click -->
+                <div
+                  class="fixed inset-0 z-40"
+                  (click)="notifPopoverOpen.set(false)"
+                  aria-hidden="true"
+                ></div>
+
+                <!-- Responsive Notification Popover Bar (Desktop dropdown + Mobile top-anchored full-width bar) -->
+                <div
+                  role="dialog"
+                  aria-label="Notifications summary"
+                  class="fixed inset-x-3 top-16 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 z-50 sm:w-[400px] rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900/95 backdrop-blur-md shadow-xl dark:shadow-2xl overflow-hidden text-xs"
+                >
+                  <!-- Popover Header -->
+                  <div class="px-4 py-3 border-b border-slate-100 dark:border-white/10 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-white/[0.03]">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#032679]/10 text-[#032679] dark:bg-amber-500/15 dark:text-amber-300">
+                        <mat-icon class="!text-[16px] !w-4 !h-4">notifications_active</mat-icon>
+                      </span>
+                      <div class="min-w-0">
+                        <p class="font-bold text-slate-950 dark:text-white truncate">
+                          {{ i18n.bi('Unread Notifications', 'নতুন নোটিফিকেশন') }}
+                        </p>
+                        <p class="text-[10.5px] text-slate-500 dark:text-neutral-400">
+                          {{ tenantAdmin.unreadNotificationCount() }} {{ i18n.bi('unread in queue', 'টি অপঠিত রয়েছে') }}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        (click)="openFullNotificationsInbox()"
+                        class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-800 px-2.5 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#032679] hover:text-[#032679] dark:hover:text-amber-300 transition-colors"
+                      >
+                        {{ i18n.bi('Inbox', 'ইনবক্স') }}
+                      </button>
+                      <button
+                        type="button"
+                        (click)="notifPopoverOpen.set(false)"
+                        aria-label="Close notifications popover"
+                        class="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-white"
+                      >
+                        <mat-icon class="!text-[16px] !w-4 !h-4">close</mat-icon>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Selection & Bulk Actions Toolbar -->
+                  @if (popoverUnreadNotifications().length > 0) {
+                    <div class="px-4 py-2 border-b border-slate-100 dark:border-white/10 bg-white dark:bg-neutral-900 flex flex-wrap items-center justify-between gap-2">
+                      <label class="inline-flex items-center gap-2 cursor-pointer select-none text-[11px] font-semibold text-slate-700 dark:text-neutral-200">
+                        <input
+                          type="checkbox"
+                          [checked]="isAllPopoverSelected()"
+                          (change)="toggleSelectAllPopoverNotifs()"
+                          class="h-3.5 w-3.5 rounded border-slate-300 accent-[#032679]"
+                        />
+                        <span>
+                          {{ i18n.bi('Select All', 'সব সিলেক্ট') }}
+                          @if (selectedPopoverNotifIds().length > 0) {
+                            <span class="font-mono text-[10px] text-[#032679] dark:text-amber-300">({{ selectedPopoverNotifIds().length }})</span>
+                          }
+                        </span>
+                      </label>
+
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          (click)="markSelectedPopoverNotifsRead()"
+                          [disabled]="selectedPopoverNotifIds().length === 0"
+                          class="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.05] px-2 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                        >
+                          <mat-icon class="!text-[13px] !w-3.5 !h-3.5">done_all</mat-icon>
+                          <span>{{ i18n.bi('Mark Read', 'পঠিত') }}</span>
+                        </button>
+                        <button
+                          type="button"
+                          (click)="clearSelectedPopoverNotifs()"
+                          [disabled]="selectedPopoverNotifIds().length === 0"
+                          class="inline-flex items-center gap-1 rounded-md border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/10 px-2 py-1 text-[10.5px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-100/80 disabled:opacity-40 transition-colors"
+                        >
+                          <mat-icon class="!text-[13px] !w-3.5 !h-3.5">delete_sweep</mat-icon>
+                          <span>{{ i18n.bi('Clear', 'মুছুন') }}</span>
+                        </button>
+                      </div>
+                    </div>
+                  }
+
+                  <!-- Concise Unread Summary List (Top 4 items) -->
+                  <div class="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-white/10">
+                    @if (popoverUnreadNotifications().length === 0) {
+                      <div class="px-5 py-8 text-center">
+                        <span class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 dark:bg-white/5 text-slate-400">
+                          <mat-icon class="!text-[20px] !w-5 !h-5">notifications_none</mat-icon>
+                        </span>
+                        <p class="mt-2 font-bold text-slate-800 dark:text-neutral-200">
+                          {{ i18n.bi('All caught up!', 'নতুন কোনো অপঠিত নোটিফিকেশন নেই') }}
+                        </p>
+                        <p class="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Incoming orders, fraud blocks & platform broadcasts will appear here.', 'নতুন অর্ডার, ফ্রড অ্যালার্ট ও সুপার অ্যাডমিন বার্তা এখানে দেখাবে।') }}
+                        </p>
+                      </div>
+                    } @else {
+                      @for (n of popoverUnreadNotifications(); track n.id; let idx = $index) {
+                        <div class="px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-slate-50/90 dark:hover:bg-white/[0.04] transition-colors">
+                          <input
+                            type="checkbox"
+                            [checked]="isPopoverNotifSelected(n.id)"
+                            (change)="togglePopoverNotifSelection(n.id)"
+                            [attr.aria-label]="'Select ' + n.title"
+                            class="mt-1.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-[#032679] cursor-pointer"
+                          />
+
+                          <button
+                            type="button"
+                            (click)="openNotificationFromPopover(n)"
+                            class="flex items-start gap-2.5 min-w-0 flex-1 text-left group"
+                          >
+                            <span
+                              [class]="
+                                'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ' +
+                                notifBadgeClass(n.type)
+                              "
+                            >
+                              <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">{{ notifTypeIcon(n.type) }}</mat-icon>
+                            </span>
+                            <div class="min-w-0 flex-1">
+                              <div class="flex items-center gap-1.5">
+                                <span class="font-mono text-[9.5px] font-bold text-[#ea580c]">
+                                  #{{ idx + 1 }}
+                                </span>
+                                <p class="font-bold text-slate-900 dark:text-white truncate group-hover:text-[#032679] dark:group-hover:text-amber-300 transition-colors">
+                                  {{ n.title }}
+                                </p>
+                              </div>
+                              <p class="mt-0.5 text-[11px] text-slate-600 dark:text-neutral-300 line-clamp-2 leading-snug">
+                                {{ n.body }}
+                              </p>
+                              <span class="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#032679] dark:text-amber-300">
+                                <span>{{ i18n.bi('Read full message', 'বিস্তারিত পড়ুন') }}</span>
+                                <mat-icon class="!text-[12px] !w-3 !h-3">arrow_forward</mat-icon>
+                              </span>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            (click)="deleteSinglePopoverNotif($event, n)"
+                            [title]="i18n.bi('Remove notification', 'মুছে ফেলুন')"
+                            aria-label="Delete notification"
+                            class="mt-0.5 rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 shrink-0"
+                          >
+                            <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">delete_outline</mat-icon>
+                          </button>
+                        </div>
+                      }
+                    }
+                  </div>
+
+                  <!-- Popover Footer -->
+                  <div class="px-4 py-2.5 border-t border-slate-100 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] flex items-center justify-between gap-2">
+                    <span class="text-[10.5px] text-slate-500 dark:text-neutral-400">
+                      @if (tenantAdmin.unreadNotificationCount() > popoverUnreadNotifications().length) {
+                        +{{ tenantAdmin.unreadNotificationCount() - popoverUnreadNotifications().length }} {{ i18n.bi('more unread in inbox', 'টি আরও ইনবক্সে রয়েছে') }}
+                      } @else {
+                        {{ i18n.bi('Serial queue view', 'সিরিয়াল ইনবক্স ভিউ') }}
+                      }
+                    </span>
+                    <button
+                      type="button"
+                      (click)="openFullNotificationsInbox()"
+                      class="inline-flex items-center gap-1 rounded-lg bg-[#032679] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:opacity-95 transition-opacity"
+                    >
+                      <span>{{ i18n.bi('Open Full Inbox', 'সব নোটিফিকেশন দেখুন') }}</span>
+                      <mat-icon class="!text-[14px] !w-3.5 !h-3.5">open_in_new</mat-icon>
+                    </button>
+                  </div>
+                </div>
               }
-            </a>
+            </div>
 
             <!-- User / Admin Profile Dropdown Trigger & Menu -->
             <div class="relative shrink-0">
@@ -702,8 +888,8 @@ interface NavSection {
                       (click)="profileMenuOpen.set(false)"
                       class="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-neutral-200 hover:bg-slate-50 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
                     >
-                      <mat-icon class="!text-[17px] !w-[17px] !h-[17px] text-slate-500 dark:text-neutral-400">settings</mat-icon>
-                      <span>{{ i18n.bi('Settings', 'সেটিংস') }}</span>
+                      <mat-icon class="!text-[17px] !w-[17px] !h-[17px] text-slate-500 dark:text-neutral-400">store</mat-icon>
+                      <span>{{ i18n.bi('Manage Shop', 'ম্যানেজ শপ') }}</span>
                     </a>
                     @if (fb.isSuperAdmin()) {
                       <a
@@ -984,15 +1170,17 @@ interface NavSection {
     <!-- MOBILE PWA 5-TAB STICKY BOTTOM BAR (< 1024px) -->
     <nav
       aria-label="Mobile navigation"
-      class="fixed bottom-0 left-0 right-0 z-40 w-full grid grid-cols-5 border-t border-slate-200/80 dark:border-white/10 bg-white/82 dark:bg-neutral-950/90 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.06)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.45)] lg:hidden"
+      class="fixed bottom-0 left-0 right-0 z-40 w-full grid grid-cols-5 border-t border-slate-200/80 dark:border-white/10 bg-white/92 dark:bg-neutral-950/94 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.05)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.45)] lg:hidden"
     >
       <a
         routerLink="/admin/dashboard"
         routerLinkActive
         #mDash="routerLinkActive"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (mDash.isActive ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (mDash.isActive
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">space_dashboard</mat-icon>
@@ -1004,8 +1192,12 @@ interface NavSection {
         routerLinkActive
         #mProd="routerLinkActive"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] cursor-pointer ' +
-          (isRouteLocked('/admin/products') ? 'text-slate-400 dark:text-neutral-600' : mProd.isActive ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] cursor-pointer transition-colors ' +
+          (isRouteLocked('/admin/products')
+            ? 'text-slate-400 dark:text-neutral-600'
+            : mProd.isActive
+              ? 'text-[#f37700] dark:text-orange-400 font-bold'
+              : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">{{ isRouteLocked('/admin/products') ? 'lock' : 'inventory_2' }}</mat-icon>
@@ -1017,30 +1209,43 @@ interface NavSection {
         routerLinkActive
         #mOrd="routerLinkActive"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] cursor-pointer ' +
-          (isRouteLocked('/admin/orders') ? 'text-slate-400 dark:text-neutral-600' : mOrd.isActive ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] cursor-pointer transition-colors ' +
+          (isRouteLocked('/admin/orders')
+            ? 'text-slate-400 dark:text-neutral-600'
+            : mOrd.isActive || currentUrl().startsWith('/admin/orders')
+              ? 'text-[#f37700] dark:text-orange-400 font-bold'
+              : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
-        <mat-icon class="!text-[20px] !w-5 !h-5">{{ isRouteLocked('/admin/orders') ? 'lock' : 'reorder' }}</mat-icon>
+        <mat-icon class="!text-[20px] !w-5 !h-5">{{ isRouteLocked('/admin/orders') ? 'lock' : 'shopping_bag' }}</mat-icon>
         <span>{{ i18n.t('mob.orders') }}</span>
       </a>
       <a
-        [routerLink]="isRouteLocked('/admin/notifications') ? null : '/admin/notifications'"
-        (click)="onNavAttempt($event, '/admin/notifications', i18n.t('mob.alerts'))"
+        [routerLink]="isRouteLocked('/admin/fraud-checker-api') ? null : '/admin/fraud-checker-api'"
+        (click)="onNavAttempt($event, '/admin/fraud-checker-api', i18n.t('mob.shield'))"
         routerLinkActive
-        #mNotif="routerLinkActive"
+        #mShield="routerLinkActive"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] cursor-pointer ' +
-          (isRouteLocked('/admin/notifications') ? 'text-slate-400 dark:text-neutral-600' : mNotif.isActive ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] cursor-pointer transition-colors ' +
+          (isRouteLocked('/admin/fraud-checker-api')
+            ? 'text-slate-400 dark:text-neutral-600'
+            : mShield.isActive || currentUrl().startsWith('/admin/fraud-checker-api') || currentUrl().startsWith('/admin/fraud-shield')
+              ? 'text-[#f37700] dark:text-orange-400 font-bold'
+              : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
-        <mat-icon class="!text-[20px] !w-5 !h-5">{{ isRouteLocked('/admin/notifications') ? 'lock' : 'notifications' }}</mat-icon>
-        <span>{{ i18n.t('mob.alerts') }}</span>
+        <mat-icon class="!text-[20px] !w-5 !h-5">{{ isRouteLocked('/admin/fraud-checker-api') ? 'lock' : 'verified_user' }}</mat-icon>
+        <span>{{ i18n.t('mob.shield') }}</span>
       </a>
       <button
         type="button"
         (click)="mobileDrawerOpen.set(true)"
-        class="flex flex-col items-center justify-center py-2 text-[11px] text-slate-600 dark:text-neutral-400 hover:text-slate-950 dark:hover:text-white"
+        [class]="
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (mobileDrawerOpen()
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
+        "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
         <span>{{ i18n.t('mob.menu') }}</span>
@@ -1064,7 +1269,7 @@ interface NavSection {
           <div>
             <div class="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-3">
               <div class="flex items-center gap-2.5 min-w-0">
-                <span class="gradient-brand flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] dark:rounded-xl text-xs font-extrabold text-white">
+                <span class="gradient-brand flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-[9px] text-xs font-extrabold text-white">
                   {{ storeMonogram() }}
                 </span>
                 <span class="text-sm font-bold text-slate-950 dark:text-white truncate">{{ saas.activeTenant()?.name || i18n.t('shell.store_admin') }}</span>
@@ -1077,20 +1282,6 @@ interface NavSection {
                 <mat-icon>close</mat-icon>
               </button>
             </div>
-
-            @if (saas.myTenants().length > 1) {
-              <div class="mt-3 pb-2 border-b border-slate-100">
-                <select
-                  [value]="saas.activeTenant()?.id || ''"
-                  (change)="switchTenant($any($event.target).value)"
-                  class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-900"
-                >
-                  @for (t of saas.myTenants(); track t.id) {
-                    <option [value]="t.id">{{ t.name }} (/{{ t.slug }})</option>
-                  }
-                </select>
-              </div>
-            }
 
             <nav aria-label="Store Admin Drawer Menu" class="mt-3 space-y-3">
               @for (section of navSections; track section.id) {
@@ -1274,9 +1465,19 @@ interface NavSection {
             </nav>
           </div>
 
-          <div class="border-t border-slate-200 pt-3 mt-4 space-y-2">
-            <div class="flex items-center">
-              <app-pwa-install-button />
+          <div class="border-t border-slate-200 dark:border-white/10 pt-3 mt-4 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center">
+                <app-pwa-install-button />
+              </div>
+              <button
+                type="button"
+                (click)="i18n.toggleLang()"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-2.5 py-1.5 text-[11.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
+              >
+                <mat-icon class="!text-[15px] !w-4 !h-4 text-[#032679] dark:text-orange-400">translate</mat-icon>
+                <span>{{ i18n.lang() === 'EN' ? 'EN → বাংলা' : 'বাংলা → EN' }}</span>
+              </button>
             </div>
             @if (fb.isSuperAdmin()) {
               <a
@@ -1518,6 +1719,20 @@ export class StoreAdminShell {
     return this.saas.features().find((f) => f.key === key) ?? null;
   });
   readonly profileMenuOpen = signal(false);
+  readonly notifPopoverOpen = signal(false);
+  readonly selectedPopoverNotifIds = signal<string[]>([]);
+  readonly popoverUnreadNotifications = computed(() =>
+    this.tenantAdmin
+      .notifications()
+      .filter((n) => !n.isRead)
+      .slice(0, 4),
+  );
+  readonly isAllPopoverSelected = computed(() => {
+    const visible = this.popoverUnreadNotifications();
+    if (visible.length === 0) return false;
+    const sel = new Set(this.selectedPopoverNotifIds());
+    return visible.every((n) => sel.has(n.id));
+  });
   readonly darkMode = signal(false);
   readonly subscriptionModalOpen = signal(false);
   readonly lockedModuleLabel = signal<string>('Store Modules');
@@ -1526,6 +1741,7 @@ export class StoreAdminShell {
   readonly modalPackageId = signal<string>('starter');
 
   readonly isSubscriptionLocked = computed(() => {
+    if (!this.fb.authReady() || !this.saas.userContextReady()) return false;
     if (!this.fb.isSignedIn() || !this.fb.currentUser()?.emailVerified) return false;
     if (!this.saas.activeTenant()) return true;
     return this.saas.activeSubscriptionLifecycle().isLocked;
@@ -1570,11 +1786,17 @@ export class StoreAdminShell {
     if (clean.startsWith('/admin/customers')) return this.i18n.bi('Customers', 'কাস্টমার');
     if (clean.startsWith('/admin/landing-pages')) return this.i18n.bi('Landing Pages', 'ল্যান্ডিং পেজ');
     if (clean.startsWith('/admin/marketing/offers')) return this.i18n.bi('Offers & Coupons', 'অফার ও কুপন');
-    if (clean.startsWith('/admin/customization')) return this.i18n.bi('Theme Studio', 'থিম স্টুডিও');
+    if (clean.startsWith('/admin/campaigns/new')) return this.i18n.bi('New Campaign', 'নতুন ক্যাম্পেইন');
+    if (clean.startsWith('/admin/campaigns/') && clean.endsWith('/edit')) return this.i18n.bi('Edit Campaign', 'ক্যাম্পেইন এডিট');
+    if (clean.startsWith('/admin/campaigns')) return this.i18n.bi('Campaigns', 'ভিজিটর ক্যাম্পেইন');
+    if (clean.startsWith('/admin/customization')) return this.i18n.bi('Templates', 'টেম্পলেটস');
     if (clean.startsWith('/admin/content/blogs')) return this.i18n.bi('Blogs', 'ব্লগ');
     if (clean.startsWith('/admin/content/media')) return this.i18n.bi('Media Gallery', 'মিডিয়া গ্যালারি');
     if (clean.startsWith('/admin/content/pages')) return this.i18n.bi('Policy Pages', 'পলিসি পেজ');
     if (clean.startsWith('/admin/content/reviews')) return this.i18n.bi('Reviews', 'রিভিউ');
+    if (clean.startsWith('/admin/finance/payment-gateways') || clean.startsWith('/admin/settings/payment-methods')) {
+      return this.i18n.bi('Payment Gateways', 'পেমেন্ট গেটওয়ে');
+    }
     if (clean.startsWith('/admin/accounts')) return this.i18n.bi('Accounts & Ledger', 'অ্যাকাউন্টস ও লেজার');
     if (clean.startsWith('/admin/reports/asset-valuation')) return this.i18n.bi('Asset Valuation', 'অ্যাসেট ভ্যালুয়েশন');
     if (clean.startsWith('/admin/reports')) return this.i18n.bi('Accounts Report', 'অ্যাকাউন্টস রিপোর্ট');
@@ -1593,6 +1815,7 @@ export class StoreAdminShell {
     if (clean.startsWith('/admin/tutorials')) return this.i18n.bi('Tutorials', 'টিউটোরিয়াল');
     if (clean.startsWith('/admin/changelog')) return this.i18n.bi('Changelog', 'চেঞ্জলগ');
     if (clean.startsWith('/admin/feature-hub')) return this.i18n.bi('Advance Feature Hub', 'অ্যাডভান্স ফিচার হাব');
+    if (clean.startsWith('/admin/settings/all-settings')) return this.i18n.bi('Manage Shop', 'ম্যানেজ শপ');
     if (clean.startsWith('/admin/settings')) return this.i18n.bi('Settings', 'সেটিংস');
     return this.i18n.bi('Overview', 'ওভারভিউ');
   });
@@ -1688,6 +1911,7 @@ export class StoreAdminShell {
           children: [
             { labelKey: 'nav.landing_pages', route: '/admin/landing-pages' },
             { labelKey: 'nav.offers_coupons', route: '/admin/marketing/offers' },
+            { labelKey: 'nav.campaigns', route: '/admin/campaigns' },
           ],
         },
       ],
@@ -1722,6 +1946,12 @@ export class StoreAdminShell {
       id: 'finance',
       labelKey: 'sec.finance',
       groups: [
+        {
+          id: 'payment_gateways',
+          labelKey: 'nav.payment_gateways',
+          icon: 'credit_card',
+          route: '/admin/finance/payment-gateways',
+        },
         {
           id: 'accounts',
           labelKey: 'nav.accounts_finance',
@@ -1770,11 +2000,13 @@ export class StoreAdminShell {
 
   readonly directFooterNav: { id: string; labelEn: string; labelBn: string; icon: string; route: string }[] = [
     { id: 'feature_hub', labelEn: 'Advance Feature Hub', labelBn: 'অ্যাডভান্স ফিচার হাব', icon: 'widgets', route: '/admin/feature-hub' },
-    { id: 'settings', labelEn: 'Settings', labelBn: 'সেটিংস', icon: 'settings', route: '/admin/settings/all-settings' },
+    { id: 'settings', labelEn: 'Manage Shop', labelBn: 'ম্যানেজ শপ', icon: 'store', route: '/admin/settings/all-settings' },
     { id: 'help_support', labelEn: 'Help & Support', labelBn: 'হেল্প ও সাপোর্ট', icon: 'help_outline', route: '/admin/support' },
   ];
 
   readonly activeStoreName = computed(() => this.saas.activeTenant()?.name ?? 'Store');
+  private prevUnreadNotifCount: number | null = null;
+  private prevLatestNotifId: string | null = null;
 
   constructor() {
     this.syncGroupWithUrl(this.router.url);
@@ -1821,9 +2053,9 @@ export class StoreAdminShell {
       }
     });
 
-    // Enforce Locked Mode on direct URL visits to protected routes
+    // Enforce Locked Mode on direct URL visits to protected routes (only after auth + tenant context hydrate)
     effect(() => {
-      if (!this.fb.authReady() || !this.isSubscriptionLocked()) return;
+      if (!this.fb.authReady() || !this.saas.userContextReady() || !this.isSubscriptionLocked()) return;
       const url = this.currentUrl();
       if (url && !this.isRouteOpenWhenLocked(url)) {
         const label = this.currentPageTitle();
@@ -1836,6 +2068,13 @@ export class StoreAdminShell {
       }
     });
 
+    // Auto-close Subscription Unlock Modal whenever the store becomes unlocked
+    effect(() => {
+      if (!this.isSubscriptionLocked() && this.subscriptionModalOpen()) {
+        this.subscriptionModalOpen.set(false);
+      }
+    });
+
     // Idempotent Grace Period warning notification in Store Admin Inbox
     effect(() => {
       if (!this.fb.authReady() || !this.fb.isSignedIn() || !this.fb.currentUser()?.emailVerified) return;
@@ -1845,10 +2084,55 @@ export class StoreAdminShell {
         void this.tenantAdmin.ensureGracePeriodNotification(lc.graceDaysLeft, lc.expiresAtIso);
       }
     });
+
+    // Live Store Admin audio chime & optional browser push alert on incoming notifications
+    effect(() => {
+      if (!isPlatformBrowser(this.platformId) || !this.fb.authReady()) return;
+      const tenant = this.saas.activeTenant();
+      if (!tenant) {
+        this.prevUnreadNotifCount = null;
+        this.prevLatestNotifId = null;
+        return;
+      }
+      const list = this.tenantAdmin.notifications();
+      const unread = this.tenantAdmin.unreadNotificationCount();
+      const newest = list[0];
+
+      if (this.prevUnreadNotifCount === null) {
+        this.prevUnreadNotifCount = unread;
+        this.prevLatestNotifId = newest?.id ?? null;
+        return;
+      }
+
+      if (unread > this.prevUnreadNotifCount && newest && newest.id !== this.prevLatestNotifId) {
+        const prefs = tenant.orderSettings?.notificationPrefs;
+        const typeAllowed =
+          (newest.type === 'NEW_ORDER' && prefs?.notifyOnNewOrder !== false) ||
+          (newest.type === 'FRAUD_ALERT' && prefs?.notifyOnFraudBlock !== false) ||
+          (newest.type === 'INCOMPLETE_LEAD' && prefs?.notifyOnIncompleteLead !== false) ||
+          (newest.type === 'LOW_STOCK' && prefs?.notifyOnLowStock !== false) ||
+          (newest.type === 'PLATFORM_BROADCAST' && prefs?.notifyOnPlatformBroadcast !== false) ||
+          newest.type === 'BILLING_APPROVED' ||
+          newest.type === 'PIXEL_SENT' ||
+          newest.type === 'SYSTEM';
+
+        if (typeAllowed) {
+          if (prefs?.soundAlertEnabled !== false) {
+            playNotificationChime();
+          }
+          if (prefs?.browserPushEnabled) {
+            triggerBrowserPushNotification(newest.title, newest.body, newest.id);
+          }
+        }
+        this.prevLatestNotifId = newest.id;
+      }
+      this.prevUnreadNotifCount = unread;
+    });
   }
 
   closePopovers(): void {
     this.profileMenuOpen.set(false);
+    this.notifPopoverOpen.set(false);
     this.subscriptionModalOpen.set(false);
   }
 
@@ -2074,11 +2358,6 @@ export class StoreAdminShell {
     this.openGroup.update((cur) => (cur === id ? null : id));
   }
 
-  switchTenant(tenantId: string): void {
-    const found = this.saas.myTenants().find((t) => t.id === tenantId);
-    if (found) this.saas.selectActiveTenant(found);
-  }
-
   async signIn(): Promise<void> {
     try {
       await this.fb.signInWithGoogle();
@@ -2088,7 +2367,117 @@ export class StoreAdminShell {
   }
 
   toggleProfileMenu(): void {
+    this.notifPopoverOpen.set(false);
     this.profileMenuOpen.update((v) => !v);
+  }
+
+  toggleNotifPopover(): void {
+    this.profileMenuOpen.set(false);
+    const next = !this.notifPopoverOpen();
+    this.notifPopoverOpen.set(next);
+    if (next) {
+      const validUnreadIds = new Set(
+        this.tenantAdmin
+          .notifications()
+          .filter((n) => !n.isRead)
+          .map((n) => n.id),
+      );
+      this.selectedPopoverNotifIds.update((ids) => ids.filter((id) => validUnreadIds.has(id)));
+    }
+  }
+
+  isPopoverNotifSelected(id: string): boolean {
+    return this.selectedPopoverNotifIds().includes(id);
+  }
+
+  togglePopoverNotifSelection(id: string): void {
+    this.selectedPopoverNotifIds.update((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  toggleSelectAllPopoverNotifs(): void {
+    const visibleIds = this.popoverUnreadNotifications().map((n) => n.id);
+    if (this.isAllPopoverSelected()) {
+      const visibleSet = new Set(visibleIds);
+      this.selectedPopoverNotifIds.update((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      this.selectedPopoverNotifIds.update((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }
+
+  async markSelectedPopoverNotifsRead(): Promise<void> {
+    const selectedSet = new Set(this.selectedPopoverNotifIds());
+    if (selectedSet.size === 0) return;
+    const items = this.tenantAdmin.notifications().filter((n) => selectedSet.has(n.id));
+    this.selectedPopoverNotifIds.set([]);
+    await this.tenantAdmin.markNotificationsRead(items);
+  }
+
+  async clearSelectedPopoverNotifs(): Promise<void> {
+    const selectedSet = new Set(this.selectedPopoverNotifIds());
+    if (selectedSet.size === 0) return;
+    const items = this.tenantAdmin.notifications().filter((n) => selectedSet.has(n.id));
+    this.selectedPopoverNotifIds.set([]);
+    await this.tenantAdmin.deleteNotifications(items);
+  }
+
+  async deleteSinglePopoverNotif(event: Event, n: TenantNotification): Promise<void> {
+    event.stopPropagation();
+    this.selectedPopoverNotifIds.update((prev) => prev.filter((id) => id !== n.id));
+    await this.tenantAdmin.deleteNotification(n);
+  }
+
+  async openNotificationFromPopover(n: TenantNotification): Promise<void> {
+    this.notifPopoverOpen.set(false);
+    this.selectedPopoverNotifIds.update((prev) => prev.filter((id) => id !== n.id));
+    await this.tenantAdmin.markNotificationRead(n);
+    await this.router.navigate(['/admin/notifications'], {
+      queryParams: { focus: n.id },
+    });
+  }
+
+  async openFullNotificationsInbox(): Promise<void> {
+    this.notifPopoverOpen.set(false);
+    await this.router.navigate(['/admin/notifications']);
+  }
+
+  notifTypeIcon(type: TenantNotificationType): string {
+    switch (type) {
+      case 'NEW_ORDER':
+        return 'shopping_bag';
+      case 'FRAUD_ALERT':
+        return 'gpp_maybe';
+      case 'INCOMPLETE_LEAD':
+        return 'shopping_cart_checkout';
+      case 'LOW_STOCK':
+        return 'inventory_2';
+      case 'BILLING_APPROVED':
+        return 'verified';
+      case 'PLATFORM_BROADCAST':
+        return 'campaign';
+      case 'PIXEL_SENT':
+        return 'hub';
+      default:
+        return 'notifications';
+    }
+  }
+
+  notifBadgeClass(type: TenantNotificationType): string {
+    switch (type) {
+      case 'NEW_ORDER':
+        return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+      case 'FRAUD_ALERT':
+        return 'bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300';
+      case 'LOW_STOCK':
+        return 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
+      case 'PLATFORM_BROADCAST':
+        return 'bg-orange-50 text-[#ea580c] dark:bg-orange-500/15 dark:text-orange-300';
+      case 'BILLING_APPROVED':
+        return 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300';
+      default:
+        return 'bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-neutral-200';
+    }
   }
 
   toggleDarkMode(): void {

@@ -9,12 +9,17 @@ import {
   ButtonEffectStyle,
   FeatureCategory,
   PackageButtonColorMode,
+  PlatformBroadcastLog,
   PlatformFeature,
   SubscriptionPackage,
   SubscriptionRequest,
   SubscriptionStatus,
+  SuperAdminNotification,
+  SuperAdminNotificationType,
+  SuperAdminTargetTab,
   SupportTicket,
   Tenant,
+  TenantNotification,
   TierLevel,
   billingCycleDays,
   computeSubscriptionLifecycle,
@@ -44,8 +49,8 @@ import { BtnBubbles } from '../../shared/ui/btn-bubbles';
 const SUPER_SIDEBAR_COLLAPSE_KEY = 'ecomsentrix_super_sidebar_collapsed';
 const ADMIN_THEME_STORAGE_KEY = 'ecomsentrix_admin_theme';
 
-type SuperTab = 'overview' | 'tenants' | 'billing' | 'packages' | 'themes' | 'landing' | 'settings' | 'support';
-type SettingsSubTab = 'brand' | 'fonts' | 'payments' | 'fraud';
+type SuperTab = 'overview' | 'tenants' | 'billing' | 'fraud_hub' | 'notifications_hub' | 'packages' | 'themes' | 'landing' | 'settings' | 'support';
+type SettingsSubTab = 'brand' | 'fonts' | 'payments';
 
 interface SuperNavSection {
   id: string;
@@ -59,7 +64,7 @@ interface SuperNavSection {
   imports: [ReactiveFormsModule, RouterLink, MatIconModule, DecimalPipe, BtnBubbles],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    '(document:keydown.escape)': 'profileMenuOpen.set(false)',
+    '(document:keydown.escape)': 'closeHeaderPopovers()',
   },
   template: `
     <div class="admin-dark-canvas relative min-h-screen bg-gradient-to-b from-white via-[#fafbfe] to-[#fff8f3] dark:bg-gradient-to-b dark:from-neutral-950 dark:via-neutral-900 dark:to-neutral-950 text-slate-950 dark:text-white flex flex-col lg:flex-row pb-20 lg:pb-0 transition-colors duration-200">
@@ -223,6 +228,17 @@ interface SuperNavSection {
                         @if (sidebarCollapsed() && item.id === 'billing' && pendingBillingCount() > 0) {
                           <span class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#f37700]"></span>
                         }
+                        @if (!sidebarCollapsed() && item.id === 'notifications_hub' && totalSuperAdminAlertsCount() > 0) {
+                          <span
+                            class="relative z-[2] font-mono text-[11px] font-bold tabular-nums shrink-0"
+                            [class]="activeTab() === item.id ? 'text-white' : 'text-[#f37700] dark:text-orange-400'"
+                          >
+                            {{ totalSuperAdminAlertsCount() }}
+                          </span>
+                        }
+                        @if (sidebarCollapsed() && item.id === 'notifications_hub' && totalSuperAdminAlertsCount() > 0) {
+                          <span class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#f37700]"></span>
+                        }
                       </button>
                     }
                   </div>
@@ -346,26 +362,18 @@ interface SuperNavSection {
       <!-- Main Viewport -->
       <div class="relative z-10 flex-1 min-w-0 flex flex-col">
         <!-- Frosted Top Header Bar (1:1 Parity with Store Admin Header) -->
-        <header class="sticky top-0 z-30 flex h-[64px] lg:h-[68px] items-center justify-between gap-2 border-b border-slate-200/75 dark:border-white/5 bg-white/75 dark:bg-neutral-950/80 backdrop-blur-md shadow-[0_1px_12px_rgba(15,23,42,0.03)] dark:shadow-none px-2.5 sm:px-5 lg:px-6 transition-colors duration-200">
-          <!-- Left Zone: Clean Section Title Only (Desktop) | Menu + Brand (Mobile) -->
-          <div class="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              (click)="mobileDrawerOpen.set(true)"
-              aria-label="Open super admin drawer"
-              class="admin-icon-btn lg:hidden inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 shrink-0 transition-all"
-            >
-              <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
-            </button>
+        <header class="sticky top-0 z-30 flex h-[64px] lg:h-[68px] items-center justify-between gap-2 border-b border-slate-200/75 dark:border-white/5 bg-white/75 dark:bg-neutral-950/80 backdrop-blur-md shadow-[0_1px_12px_rgba(15,23,42,0.03)] dark:shadow-none px-4 sm:px-6 transition-colors duration-200">
+          <!-- Left Zone: Clean Section Title Only (Desktop) | Mobile Crisp Brand Logo + Brand Name -->
+          <div class="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               (click)="activeTab.set('overview')"
-              class="lg:hidden flex items-center gap-2 min-w-0"
+              class="lg:hidden flex items-center gap-2.5 min-w-0"
             >
-              <span class="gradient-brand flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[11px] font-extrabold text-white shadow-xs">
+              <span class="gradient-brand flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-[9px] text-xs font-extrabold tracking-tight text-white shadow-xs">
                 ES
               </span>
-              <span class="text-sm font-bold tracking-tight text-slate-950 dark:text-white truncate max-w-[120px] sm:max-w-[180px]">
+              <span class="text-sm font-bold tracking-tight text-slate-950 dark:text-white truncate max-w-[155px] sm:max-w-[200px]">
                 {{ store.platformSettings()?.brandName || i18n.t('sa.title') }}
               </span>
             </button>
@@ -376,7 +384,7 @@ interface SuperNavSection {
             </span>
           </div>
 
-          <!-- Right Zone: Sync Pill + Store Admin, Language, Theme, Notifications, Profile Dropdown (Matches Store Admin) -->
+          <!-- Right Zone: Sync Pill (Desktop) / Support (Mobile), Store Admin (Desktop), Language (Desktop), Theme, Notifications, Profile Dropdown -->
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
             @if (fb.isSuperAdmin()) {
               <!-- Desktop Sync Catalog Button (Glass Indigo Pill matching Store Admin Support) -->
@@ -391,36 +399,35 @@ interface SuperNavSection {
                 <span>{{ store.seeding() ? i18n.t('sa.syncing') : i18n.t('sa.sync_catalog') }}</span>
               </button>
 
-              <!-- Mobile Sync Catalog Icon Button -->
+              <!-- Mobile Support Tickets Icon Button (Sync Catalog lives in slide-out drawer) -->
               <button
                 type="button"
-                (click)="bootstrapCatalog()"
-                [disabled]="store.seeding()"
-                [title]="i18n.t('sa.sync_catalog')"
-                aria-label="Sync default catalog"
-                class="lg:hidden inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-indigo-50/85 hover:bg-indigo-100/90 border border-indigo-200/80 text-indigo-700 dark:bg-indigo-500/20 dark:border-indigo-400/35 dark:text-indigo-200 backdrop-blur-sm shadow-xs transition-all shrink-0 disabled:opacity-50"
+                (click)="activeTab.set('support')"
+                [title]="i18n.bi('Help & Support', 'হেল্প ও সাপোর্ট')"
+                aria-label="Help & Support"
+                class="lg:hidden inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-indigo-50/85 hover:bg-indigo-100/90 border border-indigo-200/80 text-indigo-700 dark:bg-indigo-500/20 dark:border-indigo-400/35 dark:text-indigo-200 backdrop-blur-sm shadow-xs transition-all shrink-0"
               >
-                <mat-icon class="!text-[18px] !w-[18px] !h-[18px]" [class.animate-spin]="store.seeding()">sync</mat-icon>
+                <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-indigo-600 dark:text-indigo-300">support_agent</mat-icon>
               </button>
 
-              <!-- Open Store Admin Icon Button -->
+              <!-- Desktop Open Store Admin Icon Button (Mobile lives inside slide-out drawer) -->
               <a
                 routerLink="/admin/dashboard"
                 [title]="i18n.t('sa.open_store_admin')"
                 aria-label="Open Store Admin"
-                class="admin-icon-btn inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
+                class="admin-icon-btn hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
               >
                 <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">storefront</mat-icon>
               </a>
             }
 
-            <!-- Instant Language Switcher Icon Button -->
+            <!-- Desktop Instant Language Switcher Icon Button (Mobile lives inside slide-out drawer) -->
             <button
               type="button"
               (click)="i18n.toggleLang()"
               [title]="i18n.bi('Switch to বাংলা (Currently EN)', 'Switch to English (বর্তমান বাংলা)')"
               aria-label="Switch language"
-              class="admin-icon-btn inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
+              class="admin-icon-btn hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
             >
               <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">translate</mat-icon>
             </button>
@@ -442,27 +449,242 @@ interface SuperNavSection {
             </button>
 
             @if (fb.isSuperAdmin()) {
-              <!-- Notifications / Pending Billing Alerts Icon Button -->
-              <button
-                type="button"
-                (click)="activeTab.set('billing')"
-                [title]="i18n.bi('Billing Queue & Alerts', 'বিলিং কিউ ও নোটিফিকেশন')"
-                aria-label="Billing Queue & Alerts"
-                class="admin-icon-btn relative inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
-              >
-                <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">notifications_none</mat-icon>
-                @if (pendingBillingCount() > 0) {
-                  <span class="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-accent,#f37700)] px-1 font-mono text-[9.5px] font-bold text-white tabular-nums shadow-sm">
-                    {{ pendingBillingCount() }}
-                  </span>
+              <!-- Super Admin Notifications Bell & Responsive Popover Bar -->
+              <div class="relative shrink-0">
+                <button
+                  type="button"
+                  (click)="toggleSaNotifPopover()"
+                  [attr.aria-expanded]="saNotifPopoverOpen()"
+                  [title]="i18n.bi('Platform Alerts & Push Hub', 'প্ল্যাটফর্ম অ্যালার্ট ও পুশ হাব')"
+                  aria-label="Platform Alerts & Push Hub"
+                  class="admin-icon-btn relative inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all shrink-0"
+                  [class.border-[#032679]]="saNotifPopoverOpen()"
+                >
+                  <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">notifications_none</mat-icon>
+                  @if (totalSuperAdminAlertsCount() > 0) {
+                    <span class="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-accent,#f37700)] px-1 font-mono text-[9.5px] font-bold text-white tabular-nums shadow-sm">
+                      {{ totalSuperAdminAlertsCount() }}
+                    </span>
+                  }
+                </button>
+
+                @if (saNotifPopoverOpen()) {
+                  <!-- Invisible backdrop to close popover on outside click -->
+                  <div
+                    class="fixed inset-0 z-40"
+                    (click)="saNotifPopoverOpen.set(false)"
+                    aria-hidden="true"
+                  ></div>
+
+                  <!-- Responsive Super Admin Notification Popover Bar -->
+                  <div
+                    role="dialog"
+                    aria-label="Super Admin notifications summary"
+                    class="fixed inset-x-3 top-16 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 z-50 sm:w-[410px] rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900/95 backdrop-blur-md shadow-xl dark:shadow-2xl overflow-hidden text-xs"
+                  >
+                    <!-- Popover Header -->
+                    <div class="px-4 py-3 border-b border-slate-100 dark:border-white/10 flex items-center justify-between gap-2 bg-slate-50/75 dark:bg-white/[0.03]">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span class="gradient-brand flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white shadow-2xs">
+                          <mat-icon class="!text-[16px] !w-4 !h-4">notifications_active</mat-icon>
+                        </span>
+                        <div class="min-w-0">
+                          <p class="font-bold text-slate-950 dark:text-white truncate">
+                            {{ i18n.bi('Platform Activity Alerts', 'প্ল্যাটফর্ম অ্যাক্টিভিটি অ্যালার্ট') }}
+                          </p>
+                          <p class="text-[10.5px] text-slate-500 dark:text-neutral-400">
+                            {{ store.unreadSuperAdminNotificationCount() }} {{ i18n.bi('unread alerts', 'টি অপঠিত অ্যালার্ট') }}
+                            @if (pendingBillingCount() + openSupportTicketsCount() > 0) {
+                              · {{ pendingBillingCount() }} {{ i18n.bi('billing', 'বিলিং') }}, {{ openSupportTicketsCount() }} {{ i18n.bi('tickets', 'টিকিট') }}
+                            }
+                          </p>
+                        </div>
+                      </div>
+
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          (click)="openSuperAdminBroadcastStudio()"
+                          class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-800 px-2.5 py-1 text-[10.5px] font-semibold text-[#032679] dark:text-amber-300 hover:bg-slate-50 transition-colors"
+                        >
+                          {{ i18n.bi('Broadcast', 'ব্রডকাস্ট') }}
+                        </button>
+                        <button
+                          type="button"
+                          (click)="saNotifPopoverOpen.set(false)"
+                          aria-label="Close alerts popover"
+                          class="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-white"
+                        >
+                          <mat-icon class="!text-[16px] !w-4 !h-4">close</mat-icon>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Select All & Bulk Actions Toolbar -->
+                    @if (saPopoverUnreadAlerts().length > 0) {
+                      <div class="px-4 py-2 border-b border-slate-100 dark:border-white/10 bg-white dark:bg-neutral-900 flex flex-wrap items-center justify-between gap-2">
+                        <label class="inline-flex items-center gap-2 cursor-pointer select-none text-[11px] font-semibold text-slate-700 dark:text-neutral-200">
+                          <input
+                            type="checkbox"
+                            [checked]="isAllSaPopoverSelected()"
+                            (change)="toggleSelectAllSaPopoverAlerts()"
+                            class="h-3.5 w-3.5 rounded border-slate-300 accent-[#032679]"
+                          />
+                          <span>
+                            {{ i18n.bi('Select All', 'সব সিলেক্ট') }}
+                            @if (selectedSaPopoverIds().length > 0) {
+                              <span class="font-mono text-[10px] text-[#032679] dark:text-amber-300">({{ selectedSaPopoverIds().length }})</span>
+                            }
+                          </span>
+                        </label>
+
+                        <div class="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            (click)="markSelectedSaPopoverAlertsRead()"
+                            [disabled]="selectedSaPopoverIds().length === 0"
+                            class="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.05] px-2 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+                          >
+                            <mat-icon class="!text-[13px] !w-3.5 !h-3.5">done_all</mat-icon>
+                            <span>{{ i18n.bi('Mark Read', 'পঠিত') }}</span>
+                          </button>
+                          <button
+                            type="button"
+                            (click)="clearSelectedSaPopoverAlerts()"
+                            [disabled]="selectedSaPopoverIds().length === 0"
+                            class="inline-flex items-center gap-1 rounded-md border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/10 px-2 py-1 text-[10.5px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-100/80 disabled:opacity-40 transition-colors"
+                          >
+                            <mat-icon class="!text-[13px] !w-3.5 !h-3.5">delete_sweep</mat-icon>
+                            <span>{{ i18n.bi('Clear', 'মুছুন') }}</span>
+                          </button>
+                        </div>
+                      </div>
+                    }
+
+                    <!-- Unread Alerts Summary List -->
+                    <div class="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-white/10">
+                      @if (saPopoverUnreadAlerts().length === 0) {
+                        <div class="px-5 py-7 text-center space-y-2">
+                          <span class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 dark:bg-white/5 text-slate-400">
+                            <mat-icon class="!text-[20px] !w-5 !h-5">notifications_none</mat-icon>
+                          </span>
+                          <p class="font-bold text-slate-800 dark:text-neutral-200">
+                            {{ i18n.bi('No unread platform alerts', 'নতুন কোনো অপঠিত প্ল্যাটফর্ম অ্যালার্ট নেই') }}
+                          </p>
+                          <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Store registrations, manual billing TrxIDs, support tickets & fraud shield events appear here automatically.', 'নতুন স্টোর রেজিস্ট্রেশন, বিলিং রিকোয়েস্ট, সাপোর্ট টিকিট ও ফ্রড অ্যালার্ট এখানে স্বয়ংক্রিয়ভাবে জমা হবে।') }}
+                          </p>
+                          @if (pendingBillingCount() > 0 || openSupportTicketsCount() > 0) {
+                            <div class="pt-1 flex flex-wrap items-center justify-center gap-2">
+                              @if (pendingBillingCount() > 0) {
+                                <button
+                                  type="button"
+                                  (click)="saNotifPopoverOpen.set(false); activeTab.set('billing')"
+                                  class="inline-flex items-center gap-1 rounded-lg bg-orange-50 dark:bg-orange-500/15 px-2.5 py-1 text-[10.5px] font-bold text-[#ea580c] dark:text-orange-300"
+                                >
+                                  <mat-icon class="!text-[13px] !w-3.5 !h-3.5">payments</mat-icon>
+                                  <span>{{ pendingBillingCount() }} {{ i18n.bi('Pending Billing', 'পেন্ডিং বিলিং') }}</span>
+                                </button>
+                              }
+                              @if (openSupportTicketsCount() > 0) {
+                                <button
+                                  type="button"
+                                  (click)="saNotifPopoverOpen.set(false); activeTab.set('support')"
+                                  class="inline-flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-1 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300"
+                                >
+                                  <mat-icon class="!text-[13px] !w-3.5 !h-3.5">support_agent</mat-icon>
+                                  <span>{{ openSupportTicketsCount() }} {{ i18n.bi('Open Tickets', 'ওপেন টিকিট') }}</span>
+                                </button>
+                              }
+                            </div>
+                          }
+                        </div>
+                      } @else {
+                        @for (n of saPopoverUnreadAlerts(); track n.id; let idx = $index) {
+                          <div class="px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-slate-50/90 dark:hover:bg-white/[0.04] transition-colors">
+                            <input
+                              type="checkbox"
+                              [checked]="isSaPopoverAlertSelected(n.id)"
+                              (change)="toggleSaPopoverAlertSelection(n.id)"
+                              [attr.aria-label]="'Select ' + n.title"
+                              class="mt-1.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-[#032679] cursor-pointer"
+                            />
+
+                            <button
+                              type="button"
+                              (click)="openSuperAdminAlertFromPopover(n)"
+                              class="flex items-start gap-2.5 min-w-0 flex-1 text-left group"
+                            >
+                              <span
+                                [class]="
+                                  'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ' +
+                                  saAlertBadgeClass(n.type)
+                                "
+                              >
+                                <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">{{ saAlertTypeIcon(n.type) }}</mat-icon>
+                              </span>
+                              <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-1.5">
+                                  <span class="font-mono text-[9.5px] font-bold text-[#ea580c]">
+                                    #{{ idx + 1 }}
+                                  </span>
+                                  <p class="font-bold text-slate-900 dark:text-white truncate group-hover:text-[#032679] dark:group-hover:text-amber-300 transition-colors">
+                                    {{ n.title }}
+                                  </p>
+                                </div>
+                                <p class="mt-0.5 text-[11px] text-slate-600 dark:text-neutral-300 line-clamp-2 leading-snug">
+                                  {{ n.body }}
+                                </p>
+                                <span class="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#032679] dark:text-amber-300">
+                                  <span>{{ i18n.bi('Inspect in Alerts Inbox', 'ইনবক্সে বিস্তারিত দেখুন') }}</span>
+                                  <mat-icon class="!text-[12px] !w-3 !h-3">arrow_forward</mat-icon>
+                                </span>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              (click)="deleteSingleSaPopoverAlert($event, n)"
+                              [title]="i18n.bi('Remove alert', 'মুছে ফেলুন')"
+                              aria-label="Delete alert"
+                              class="mt-0.5 rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 shrink-0"
+                            >
+                              <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">delete_outline</mat-icon>
+                            </button>
+                          </div>
+                        }
+                      }
+                    </div>
+
+                    <!-- Popover Footer -->
+                    <div class="px-4 py-2.5 border-t border-slate-100 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        (click)="openSuperAdminBroadcastStudio()"
+                        class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-neutral-300 hover:text-[#032679] dark:hover:text-amber-300"
+                      >
+                        <mat-icon class="!text-[14px] !w-3.5 !h-3.5">campaign</mat-icon>
+                        <span>{{ i18n.bi('Broadcast Studio', 'পুশ ব্রডকাস্ট স্টুডিও') }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        (click)="openSuperAdminAlertsInbox()"
+                        class="inline-flex items-center gap-1 rounded-lg bg-[#032679] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:opacity-95 transition-opacity"
+                      >
+                        <span>{{ i18n.bi('Open Alerts Inbox', 'অ্যালার্ট ইনবক্স খুলুন') }}</span>
+                        <mat-icon class="!text-[14px] !w-3.5 !h-3.5">open_in_new</mat-icon>
+                      </button>
+                    </div>
+                  </div>
                 }
-              </button>
+              </div>
 
               <!-- Root Account Profile Dropdown (Matches Store Admin) -->
               <div class="relative shrink-0">
                 <button
                   type="button"
-                  (click)="profileMenuOpen.set(!profileMenuOpen())"
+                  (click)="toggleSaProfileMenu()"
                   [attr.aria-expanded]="profileMenuOpen()"
                   aria-label="Root account menu"
                   class="admin-icon-btn inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[var(--brand-primary,#032679)] transition-all"
@@ -601,14 +823,24 @@ interface SuperNavSection {
                 <h1 class="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white">
                   {{ i18n.bi('Overview', 'ওভারভিউ') }}
                 </h1>
-                <button
-                  type="button"
-                  (click)="activeTab.set('settings')"
-                  class="inline-flex self-start sm:self-auto items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] backdrop-blur-md px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-neutral-100 hover:border-orange-300 dark:hover:border-white/30 hover:bg-white/95 dark:hover:bg-white/10 shadow-[0_2px_10px_rgba(15,23,42,0.04)] dark:shadow-none whitespace-nowrap shrink-0 transition-all"
-                >
-                  <mat-icon class="!text-[16px] !w-4 !h-4 text-[#f37700] dark:text-orange-400">palette</mat-icon>
-                  <span>{{ i18n.bi('Theme & Font Settings', 'থিম ও ফন্ট সেটিংস') }}</span>
-                </button>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    (click)="openFraudAdminTab()"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] backdrop-blur-md px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-neutral-100 hover:border-[#032679]/40 dark:hover:border-white/30 hover:bg-white/95 dark:hover:bg-white/10 shadow-[0_2px_10px_rgba(15,23,42,0.04)] dark:shadow-none whitespace-nowrap shrink-0 transition-all"
+                  >
+                    <mat-icon class="!text-[16px] !w-4 !h-4 text-[#032679] dark:text-orange-400">verified_user</mat-icon>
+                    <span>{{ i18n.bi('Main Fraud Hub & DB', 'মেইন ফ্রড হাব ও ডেটাবেস') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    (click)="activeTab.set('settings')"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] backdrop-blur-md px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-neutral-100 hover:border-orange-300 dark:hover:border-white/30 hover:bg-white/95 dark:hover:bg-white/10 shadow-[0_2px_10px_rgba(15,23,42,0.04)] dark:shadow-none whitespace-nowrap shrink-0 transition-all"
+                  >
+                    <mat-icon class="!text-[16px] !w-4 !h-4 text-[#f37700] dark:text-orange-400">palette</mat-icon>
+                    <span>{{ i18n.bi('Theme & Font Settings', 'থিম ও ফন্ট সেটিংস') }}</span>
+                  </button>
+                </div>
               </div>
 
               <!-- DropX Gradient KPI Cards (Exact Store Admin Structure & Polish) -->
@@ -1429,6 +1661,568 @@ interface SuperNavSection {
               </div>
             }
 
+            <!-- MAIN FRAUD HUB, MASTER INTELLIGENCE DB & BD COURIER KEY POOL -->
+            @if (activeTab() === 'fraud_hub') {
+              <div class="space-y-6">
+                <div class="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white">
+                      {{ i18n.bi('Main Fraud Hub & Master Database', 'মেইন ফ্রড হাব ও মাস্টার ডেটাবেস') }}
+                    </h1>
+                    <p class="text-xs text-slate-500 dark:text-neutral-400">
+                      {{ i18n.bi('Centralized multi-store customer risk intelligence database, global allow/block overrides, encrypted BD Courier pool keys, and per-store quotas.', 'সব স্টোরের কেন্দ্রীয় কাস্টমার ফ্রড ডেটাবেস, গ্লোবাল Allow/Block কন্ট্রোল, BD কুরিয়ার কী রোটেশন এবং স্টোর কোটা পরিচালনা করুন।') }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    (click)="loadFraudAdminWorkspace()"
+                    [disabled]="fraudHubLoading()"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-50"
+                  >
+                    <mat-icon class="!text-[16px] !w-4 !h-4" [class.animate-spin]="fraudHubLoading()">sync</mat-icon>
+                    <span>{{ fraudHubLoading() ? i18n.bi('Syncing...', 'সিঙ্ক হচ্ছে...') : i18n.bi('Sync Hub & Keys', 'হাব ও কী রিফ্রেশ') }}</span>
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 text-xs">
+                  <!-- FULL-WIDTH SUPER ADMIN MASTER FRAUD HUB & GLOBAL CUSTOMER DB (TOP PRIORITY) -->
+                  <div class="lg:col-span-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/85 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-5 shadow-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5">
+                        <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-950 dark:bg-orange-500 text-white shrink-0">
+                          <mat-icon class="!text-[20px] !w-5 !h-5">hub</mat-icon>
+                        </span>
+                        <div>
+                          <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                            {{ i18n.bi('Master Customer Fraud Hub & Cross-Store Intelligence DB', 'মাস্টার কাস্টমার ফ্রড হাব ও গ্লোবাল ইন্টেলিজেন্স ডেটাবেস') }}
+                          </h2>
+                          <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Global intelligence collected across all stores. Store Admins never see platform BD Courier pool rotation or internal scraper sources.', 'সব স্টোরের কাস্টমার ফ্রড ইন্টেলিজেন্স এক জায়গায় দেখুন, স্টোর ফিল্টার করুন এবং গ্লোবাল Allow/Block প্রয়োগ করুন।') }}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        (click)="loadFraudMasterHubDatabase()"
+                        [disabled]="fraudHubLoading()"
+                        class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3.5 py-2 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-50"
+                      >
+                        <mat-icon class="!text-[16px] !w-4 !h-4">refresh</mat-icon>
+                        <span>{{ fraudHubLoading() ? 'Loading...' : i18n.bi('Sync Hub DB', 'হাব ডেটা রিফ্রেশ') }}</span>
+                      </button>
+                    </div>
+
+                    <!-- 4 Global Hub KPI Cards -->
+                    @let hubStats = fraudHubStats();
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.03] p-3.5">
+                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Master Profiles', 'মাস্টার প্রোফাইল') }}
+                        </p>
+                        <p class="mt-1 font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums">
+                          {{ hubStats.totalProfiles }}
+                        </p>
+                      </div>
+                      <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.03] p-3.5">
+                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Global Checks', 'মোট চেক') }}
+                        </p>
+                        <p class="mt-1 font-mono text-lg font-extrabold text-[#032679] dark:text-blue-300 tabular-nums">
+                          {{ hubStats.totalChecks }}
+                        </p>
+                      </div>
+                      <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.03] p-3.5">
+                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('High Risk / Blocked', 'হাই রিস্ক / ব্লকড') }}
+                        </p>
+                        <p class="mt-1 font-mono text-lg font-extrabold text-rose-600 dark:text-rose-400 tabular-nums">
+                          {{ hubStats.highRiskCount }} / {{ hubStats.blockedCount }}
+                        </p>
+                      </div>
+                      <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.03] p-3.5">
+                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('BD Courier Pool Left Today', 'BD কুরিয়ার আজকের বাকি') }}
+                        </p>
+                        <p class="mt-1 font-mono text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          {{ hubStats.bdCourierRemainingToday }} / {{ hubStats.bdCourierCapacityToday }}
+                          <span class="text-[10px] font-normal text-slate-500">({{ hubStats.activeBdCourierKeys }} keys)</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <!-- Store Breakdown Pills + Filters -->
+                    @if (fraudHubStoreBreakdown().length > 0) {
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Store Activity:', 'স্টোর অ্যাক্টিভিটি:') }}
+                        </span>
+                        <button
+                          type="button"
+                          (click)="onFraudHubFilterChange('tenant', '')"
+                          [class]="
+                            !fraudHubFilterTenantId()
+                              ? 'rounded-lg bg-slate-950 dark:bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-white'
+                              : 'rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-white/10'
+                          "
+                        >
+                          All Stores ({{ hubStats.totalChecks }})
+                        </button>
+                        @for (sb of fraudHubStoreBreakdown(); track sb.tenantId) {
+                          <button
+                            type="button"
+                            (click)="onFraudHubFilterChange('tenant', sb.tenantId)"
+                            [class]="
+                              fraudHubFilterTenantId() === sb.tenantId
+                                ? 'rounded-lg bg-[#032679] dark:bg-orange-500 px-2.5 py-1 font-mono text-[11px] font-semibold text-white'
+                                : 'rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-white/10'
+                            "
+                          >
+                            {{ resolveTenantName(sb.tenantId) }} · {{ sb.totalChecks }} checks ({{ sb.blockedCount }} blk)
+                          </button>
+                        }
+                      </div>
+                    }
+
+                    <!-- Filter Bar -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <input
+                        type="text"
+                        [value]="fraudHubSearchQ()"
+                        (input)="onFraudHubSearchInput($any($event.target).value)"
+                        placeholder="Search phone number or courier..."
+                        class="rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-xs text-slate-950 dark:text-white"
+                      />
+                      <select
+                        [value]="fraudHubFilterTenantId()"
+                        (change)="onFraudHubFilterChange('tenant', $any($event.target).value)"
+                        class="rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-xs text-slate-950 dark:text-white"
+                      >
+                        <option value="">All Stores (Global View)</option>
+                        @for (tn of store.allTenants(); track tn.id) {
+                          <option [value]="tn.id">{{ tn.name }} ({{ tn.slug }})</option>
+                        }
+                      </select>
+                      <select
+                        [value]="fraudHubFilterRisk()"
+                        (change)="onFraudHubFilterChange('risk', $any($event.target).value)"
+                        class="rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-xs text-slate-950 dark:text-white"
+                      >
+                        <option value="">All Risk Levels</option>
+                        <option value="HIGH">High Risk Only</option>
+                        <option value="MEDIUM">Medium Risk Only</option>
+                        <option value="LOW">Low Risk Only</option>
+                      </select>
+                      <select
+                        [value]="fraudHubFilterDecision()"
+                        (change)="onFraudHubFilterChange('decision', $any($event.target).value)"
+                        class="rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-xs text-slate-950 dark:text-white"
+                      >
+                        <option value="">All Decisions</option>
+                        <option value="block">Blocked</option>
+                        <option value="review">In Review</option>
+                        <option value="allow">Allowed</option>
+                      </select>
+                    </div>
+
+                    <!-- Master Profiles Table -->
+                    <div class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/10">
+                      <table class="w-full text-left border-collapse">
+                        <thead>
+                          <tr class="border-b border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                            <th class="px-3.5 py-2.5">Customer Phone</th>
+                            <th class="px-3.5 py-2.5">Courier Consolidated</th>
+                            <th class="px-3.5 py-2.5">Success / Risk</th>
+                            <th class="px-3.5 py-2.5">Stores Checked</th>
+                            <th class="px-3.5 py-2.5">Sources</th>
+                            <th class="px-3.5 py-2.5">Decision</th>
+                            <th class="px-3.5 py-2.5 text-right">Global Override</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-200/70 dark:divide-white/10 text-[11.5px]">
+                          @for (prof of fraudHubProfiles(); track prof.id) {
+                            <tr class="hover:bg-slate-50/75 dark:hover:bg-white/[0.03]">
+                              <td class="px-3.5 py-2.5 font-mono font-bold text-slate-950 dark:text-white whitespace-nowrap">
+                                {{ prof.phone }}
+                                <p class="text-[10px] font-normal text-slate-400">{{ prof.dataStatus }}</p>
+                              </td>
+                              <td class="px-3.5 py-2.5 font-mono text-slate-700 dark:text-neutral-300 whitespace-nowrap tabular-nums">
+                                {{ prof.totalDelivery }}/{{ prof.totalOrders }} del · {{ prof.totalCancel }} ret
+                                @if (prof.courierSummary.length > 0) {
+                                  <p class="text-[10px] text-slate-500 truncate max-w-[180px]">
+                                    @for (cs of prof.courierSummary.slice(0, 3); track cs.courier; let last = $last) {
+                                      <span>{{ cs.courier }}:{{ cs.orders }}{{ last ? '' : ', ' }}</span>
+                                    }
+                                  </p>
+                                }
+                              </td>
+                              <td class="px-3.5 py-2.5 whitespace-nowrap">
+                                <span
+                                  class="font-mono font-bold tabular-nums"
+                                  [class]="
+                                    prof.riskLevel === 'HIGH'
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : prof.riskLevel === 'MEDIUM'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'text-emerald-600 dark:text-emerald-400'
+                                  "
+                                >
+                                  {{ prof.successRate }}% safe (Risk {{ prof.riskScore }})
+                                </span>
+                              </td>
+                              <td class="px-3.5 py-2.5">
+                                <div class="flex flex-wrap gap-1">
+                                  @for (sid of prof.storesChecked; track sid) {
+                                    <span class="rounded bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:text-neutral-300">
+                                      {{ resolveTenantName(sid) }}
+                                    </span>
+                                  }
+                                </div>
+                              </td>
+                              <td class="px-3.5 py-2.5">
+                                <div class="flex flex-wrap gap-1 max-w-[180px]">
+                                  @for (src of prof.lastProviders; track src.provider) {
+                                    <span
+                                      class="rounded px-1.5 py-0.5 font-mono text-[10px]"
+                                      [class]="
+                                        src.status === 'success'
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : 'bg-slate-100 text-slate-500'
+                                      "
+                                    >
+                                      {{ src.provider }}
+                                    </span>
+                                  }
+                                </div>
+                              </td>
+                              <td class="px-3.5 py-2.5 whitespace-nowrap">
+                                <span
+                                  class="rounded px-2 py-0.5 font-bold uppercase text-[10px]"
+                                  [class]="
+                                    prof.decision === 'block'
+                                      ? 'bg-rose-50 text-rose-700'
+                                      : prof.decision === 'review'
+                                        ? 'bg-amber-50 text-amber-700'
+                                        : 'bg-emerald-50 text-emerald-700'
+                                  "
+                                >
+                                  {{ prof.decision }}
+                                </span>
+                              </td>
+                              <td class="px-3.5 py-2.5 text-right whitespace-nowrap">
+                                <div class="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    (click)="applyMasterHubDecision(prof.phone, 'allow')"
+                                    class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-[10.5px] font-semibold text-emerald-700 hover:bg-emerald-50"
+                                  >
+                                    <mat-icon class="!text-[13px] !w-3.5 !h-3.5">check_circle</mat-icon>
+                                    <span>Allow</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    (click)="applyMasterHubDecision(prof.phone, 'block')"
+                                    class="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[10.5px] font-semibold text-rose-700 hover:bg-rose-50"
+                                  >
+                                    <mat-icon class="!text-[13px] !w-3.5 !h-3.5">block</mat-icon>
+                                    <span>Block</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          } @empty {
+                            <tr>
+                              <td colspan="7" class="px-4 py-8 text-center text-slate-500 dark:text-neutral-400">
+                                {{ i18n.bi('No customer intelligence records match the selected filters yet.', 'নির্বাচিত ফিল্টারে এখনো কোনো কাস্টমার রেকর্ড পাওয়া যায়নি।') }}
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <!-- LEFT: ENCRYPTED COURIER API KEY POOL -->
+                  <div class="lg:col-span-6 space-y-5">
+                    <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-4 shadow-xs">
+                      <div class="flex items-center justify-between gap-2">
+                        <div>
+                          <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                            {{ i18n.bi('Courier API Key Pool (AES-256 Encrypted)', 'কুরিয়ার API কী পুল (এনক্রিপ্টেড)') }}
+                          </h2>
+                          <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Keys stay server-side with automatic daily Asia/Dhaka reset and round-robin rotation.', 'কী-গুলো সার্ভারে এনক্রিপ্টেড থাকে এবং অটো রোটেট হয়।') }}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          (click)="loadFraudAdminWorkspace()"
+                          class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/15 px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                        >
+                          <mat-icon class="!text-[14px] !w-3.5 !h-3.5">refresh</mat-icon>
+                          <span>{{ i18n.bi('Refresh', 'রিফ্রেশ') }}</span>
+                        </button>
+                      </div>
+
+                      <form [formGroup]="fraudKeyForm" (ngSubmit)="addFraudApiKey()" class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-4">
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Provider / Engine', 'প্রোভাইডার / ইঞ্জিন') }}</span>
+                          <select formControlName="courierName" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
+                            <option value="BD Courier">BD Courier (Primary Pool · 50/day per key)</option>
+                            <option value="Steadfast Packzy">Steadfast Packzy</option>
+                            <option value="IPRisk Service">IPRisk Service</option>
+                            <option value="DeviceID API">DeviceID API</option>
+                            <option value="EmailRisk API">EmailRisk API</option>
+                            <option value="Identity Verify">Identity Verify</option>
+                          </select>
+                        </label>
+
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Allocation Scope', 'অ্যালোকেশন টাইপ') }}</span>
+                          <select formControlName="allocationType" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
+                            <option value="platform">Platform Shared Pool</option>
+                            <option value="purchased">Tenant Purchased Dedicated</option>
+                          </select>
+                        </label>
+
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Assign to Store (Optional)', 'স্টোর নির্ধারণ (ঐচ্ছিক)') }}</span>
+                          <select formControlName="tenantId" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
+                            <option value="">Platform Shared Pool</option>
+                            @for (tn of store.allTenants(); track tn.id) {
+                              <option [value]="tn.id">{{ tn.name }} ({{ tn.slug }})</option>
+                            }
+                          </select>
+                        </label>
+
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Daily Key Request Cap', 'দৈনিক রিকোয়েস্ট সীমা') }}</span>
+                          <input
+                            type="number"
+                            formControlName="dailyLimit"
+                            class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                          />
+                        </label>
+
+                        <label class="sm:col-span-2 block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('API Key / Bearer Secret *', 'API কী / সিক্রেট *') }}</span>
+                          <input
+                            type="password"
+                            formControlName="keyValue"
+                            placeholder="Enter courier provider API token"
+                            class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                          />
+                        </label>
+
+                        <div class="sm:col-span-2">
+                          <button
+                            type="submit"
+                            [disabled]="fraudKeyForm.invalid || savingFraudAdmin()"
+                            class="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 dark:bg-white px-4 py-2.5 text-xs font-semibold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50"
+                          >
+                            <mat-icon class="!text-[16px] !w-4 !h-4">vpn_key</mat-icon>
+                            <span>{{ i18n.bi('Encrypt & Add to Key Pool', 'এনক্রিপ্ট করে পুলে যোগ করুন') }}</span>
+                          </button>
+                        </div>
+                      </form>
+
+                      <!-- Existing Masked Keys -->
+                      <div class="space-y-2">
+                        <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Configured Pool Keys', 'সক্রিয় পুল কী তালিকা') }} ({{ fraudApiKeys().length }})
+                        </p>
+                        @if (fraudApiKeys().length === 0) {
+                          <p class="rounded-xl border border-dashed border-slate-200 dark:border-white/15 p-4 text-center text-slate-500">
+                            {{ i18n.bi('No pool keys added yet. Environment BD_COURIER_API_KEY is used as fallback if set.', 'কোনো পুল কী নেই। পরিবেশ ভেরিয়েবল ব্যাকআপ হিসেবে কাজ করবে।') }}
+                          </p>
+                        } @else {
+                          <div class="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                            @for (k of fraudApiKeys(); track k.id) {
+                              <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3.5 py-2.5">
+                                <div class="min-w-0">
+                                  <div class="flex items-center gap-2">
+                                    <span class="font-bold text-slate-950 dark:text-white">{{ k.courierName }}</span>
+                                    <span class="font-mono text-[11px] text-slate-500 dark:text-neutral-400">{{ k.maskedKeyPreview }}</span>
+                                    <span
+                                      [class]="
+                                        k.status === 'active'
+                                          ? 'rounded px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-700'
+                                          : 'rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-700'
+                                      "
+                                    >
+                                      {{ k.status }}
+                                    </span>
+                                  </div>
+                                  <p class="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-neutral-400 tabular-nums">
+                                    {{ k.allocationType }} · {{ k.tenantId || 'Shared' }} · {{ k.usedToday }} / {{ k.dailyLimit }} today
+                                  </p>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    (click)="toggleFraudKeyStatus(k)"
+                                    class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                                  >
+                                    <mat-icon class="!text-[14px] !w-3.5 !h-3.5">{{ k.status === 'active' ? 'pause_circle' : 'play_circle' }}</mat-icon>
+                                    <span>{{ k.status === 'active' ? 'Pause' : 'Activate' }}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    (click)="revokeFraudKey(k.id)"
+                                    class="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                  >
+                                    <mat-icon class="!text-[14px] !w-3.5 !h-3.5">delete_outline</mat-icon>
+                                    <span>Revoke</span>
+                                  </button>
+                                </div>
+                              </div>
+                            }
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- RIGHT: STORE QUOTAS, CREDITS & VERIFICATION GATEWAY CONFIG -->
+                  <div class="lg:col-span-6 space-y-5">
+                    <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-4 shadow-xs">
+                      <div>
+                        <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                          {{ i18n.bi('Tenant Fraud Quota & Verification Access', 'স্টোর ফ্রড কোটা ও ভেরিফিকেশন গেটওয়ে') }}
+                        </h2>
+                        <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Assign daily lookup limits, top-up purchased credit packs, and authorize SMS/WhatsApp/Email channels per store.', 'প্রতিটি স্টোরের জন্য দৈনিক চেক কোটা, ক্রেডিট প্যাক এবং OTP চ্যানেল অনুমোদন করুন।') }}
+                        </p>
+                      </div>
+
+                      <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                        <span>{{ i18n.bi('Target Merchant Store', 'টার্গেট স্টোর') }}</span>
+                        <select
+                          [value]="selectedFraudTenantId()"
+                          (change)="onSelectFraudTenant($any($event.target).value)"
+                          class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white"
+                        >
+                          @for (tn of store.allTenants(); track tn.id) {
+                            <option [value]="tn.id">{{ tn.name }} ({{ tn.id }})</option>
+                          }
+                        </select>
+                      </label>
+
+                      @if (fraudTenantUsage(); as usage) {
+                        <div class="grid grid-cols-3 gap-2.5">
+                          <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
+                            <p class="text-[10px] font-semibold text-slate-500 uppercase">Daily Quota</p>
+                            <p class="mt-1 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+                              {{ usage.quota.checksUsedToday }} / {{ usage.quota.dailyCheckLimit }}
+                            </p>
+                          </div>
+                          <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
+                            <p class="text-[10px] font-semibold text-slate-500 uppercase">Remaining</p>
+                            <p class="mt-1 font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {{ usage.quota.remainingDailyChecks }}
+                            </p>
+                          </div>
+                          <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
+                            <p class="text-[10px] font-semibold text-slate-500 uppercase">Extra Credits</p>
+                            <p class="mt-1 font-mono text-sm font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                              {{ usage.quota.purchasedCreditsRemaining }}
+                            </p>
+                          </div>
+                        </div>
+                      }
+
+                      <form [formGroup]="fraudQuotaForm" (ngSubmit)="saveTenantQuota()" class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-4">
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Daily Check Quota Limit', 'দৈনিক চেক কোটা') }}</span>
+                          <input
+                            type="number"
+                            formControlName="dailyLimit"
+                            class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                          />
+                        </label>
+                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
+                          <span>{{ i18n.bi('Add Purchased Credits', 'ক্রেডিট যোগ করুন') }}</span>
+                          <input
+                            type="number"
+                            formControlName="creditsToAdd"
+                            class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
+                          />
+                        </label>
+                        <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
+                          <button
+                            type="submit"
+                            [disabled]="savingFraudAdmin()"
+                            class="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 dark:bg-white px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 hover:opacity-90"
+                          >
+                            <mat-icon class="!text-[15px] !w-4 !h-4">save</mat-icon>
+                            <span>{{ i18n.bi('Save Daily Quota', 'দৈনিক কোটা সেভ') }}</span>
+                          </button>
+                          <button
+                            type="button"
+                            (click)="grantTenantCredits()"
+                            [disabled]="savingFraudAdmin()"
+                            class="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                          >
+                            <mat-icon class="!text-[15px] !w-4 !h-4">add_circle_outline</mat-icon>
+                            <span>{{ i18n.bi('Grant Credit Pack', 'ক্রেডিট প্যাক দিন') }}</span>
+                          </button>
+                        </div>
+                      </form>
+
+                      <!-- Verification Channels Super Admin Control -->
+                      <div class="space-y-2.5">
+                        <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Verification Channel Permissions', 'ভেরিফিকেশন চ্যানেল অনুমোদন') }}
+                        </p>
+                        @for (ch of fraudTenantChannels(); track ch.channel) {
+                          <div class="space-y-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3.5 py-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p class="font-bold text-slate-950 dark:text-white">{{ ch.displayName }}</p>
+                                <p class="text-[11px] font-mono text-slate-500 dark:text-neutral-400">
+                                  {{ ch.secretConfigured ? 'Configured · Active' : 'Auto (Awaiting Token)' }} · Cap {{ ch.dailyCap }}/day · {{ ch.allowedBySuperAdmin ? 'Allowed' : 'Locked' }}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                (click)="toggleSuperAdminChannelAllowance(ch.channel, !ch.allowedBySuperAdmin)"
+                                [class]="
+                                  ch.allowedBySuperAdmin
+                                    ? 'inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100'
+                                    : 'inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-200'
+                                "
+                              >
+                                <mat-icon class="!text-[14px] !w-3.5 !h-3.5">{{ ch.allowedBySuperAdmin ? 'lock_open' : 'lock' }}</mat-icon>
+                                <span>{{ ch.allowedBySuperAdmin ? 'Allowed (Lock)' : 'Locked (Allow)' }}</span>
+                              </button>
+                            </div>
+                            <div class="flex items-center gap-2">
+                              <input
+                                type="password"
+                                [value]="fraudChannelSecretDrafts()[ch.channel]"
+                                (input)="setFraudChannelSecretDraft(ch.channel, $any($event.target).value)"
+                                [placeholder]="ch.secretConfigured ? 'Update token / API secret (optional)' : 'Paste gateway API token to auto-activate'"
+                                class="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-neutral-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-950 dark:text-white"
+                              />
+                              <button
+                                type="button"
+                                [disabled]="!fraudChannelSecretDrafts()[ch.channel].trim() || savingFraudAdmin()"
+                                (click)="saveSuperAdminChannelSecret(ch.channel)"
+                                class="inline-flex items-center gap-1 shrink-0 rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                              >
+                                <mat-icon class="!text-[14px] !w-3.5 !h-3.5">check</mat-icon>
+                                <span>{{ i18n.bi('Save & Auto-Activate', 'সেভ ও অ্যাক্টিভ') }}</span>
+                              </button>
+                            </div>
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            }
+
             <!-- DEDICATED LANDING PAGE DESIGN & CMS TAB (Under Catalog & Design) -->
             @if (activeTab() === 'landing') {
               <div class="space-y-6">
@@ -1598,295 +2392,14 @@ interface SuperNavSection {
                   <button
                     type="button"
                     (click)="openFraudAdminTab()"
-                    [class]="
-                      'pb-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ' +
-                      (settingsSubTab() === 'fraud'
-                        ? 'border-[#032679] text-[#032679]'
-                        : 'border-transparent text-slate-500 hover:text-slate-900')
-                    "
+                    class="pb-3 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-[#032679] dark:hover:text-orange-400 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
                   >
-                    <mat-icon class="!text-[16px] !w-4 !h-4">security</mat-icon>
-                    <span>{{ i18n.bi('Fraud API & Quotas', 'ফ্রড API ও কোটা') }}</span>
+                    <mat-icon class="!text-[16px] !w-4 !h-4">shield</mat-icon>
+                    <span>{{ i18n.bi('Open Main Fraud Hub & DB ↗', 'মেইন ফ্রড হাব ও ডেটাবেস ↗') }}</span>
                   </button>
                 </div>
 
-                @if (settingsSubTab() === 'fraud') {
-                  <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 text-xs">
-                    <!-- LEFT: ENCRYPTED COURIER API KEY POOL -->
-                    <div class="lg:col-span-6 space-y-5">
-                      <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-4 shadow-xs">
-                        <div class="flex items-center justify-between gap-2">
-                          <div>
-                            <h2 class="text-sm font-bold text-slate-950 dark:text-white">
-                              {{ i18n.bi('Courier API Key Pool (AES-256 Encrypted)', 'কুরিয়ার API কী পুল (এনক্রিপ্টেড)') }}
-                            </h2>
-                            <p class="text-[11px] text-slate-500 dark:text-neutral-400">
-                              {{ i18n.bi('Keys stay server-side with automatic daily Asia/Dhaka reset and round-robin rotation.', 'কী-গুলো সার্ভারে এনক্রিপ্টেড থাকে এবং অটো রোটেট হয়।') }}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            (click)="loadFraudAdminWorkspace()"
-                            class="rounded-lg border border-slate-200 dark:border-white/15 px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
-                          >
-                            {{ i18n.bi('Refresh', 'রিফ্রেশ') }}
-                          </button>
-                        </div>
-
-                        <form [formGroup]="fraudKeyForm" (ngSubmit)="addFraudApiKey()" class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-4">
-                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('Provider / Engine', 'প্রোভাইডার / ইঞ্জিন') }}</span>
-                            <select formControlName="courierName" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
-                              <option value="BD Courier">BD Courier</option>
-                              <option value="Steadfast Packzy">Steadfast Packzy</option>
-                              <option value="EliteMart Checker">EliteMart Checker</option>
-                              <option value="FraudChecker.link">FraudChecker.link</option>
-                              <option value="IPRisk Service">IPRisk Service</option>
-                              <option value="DeviceID API">DeviceID API</option>
-                              <option value="EmailRisk API">EmailRisk API</option>
-                              <option value="Identity Verify">Identity Verify</option>
-                            </select>
-                          </label>
-
-                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('Allocation Scope', 'অ্যালোকেশন টাইপ') }}</span>
-                            <select formControlName="allocationType" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
-                              <option value="platform">Platform Shared Pool</option>
-                              <option value="purchased">Tenant Purchased Dedicated</option>
-                            </select>
-                          </label>
-
-                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('Assign to Store (Optional)', 'স্টোর নির্ধারণ (ঐচ্ছিক)') }}</span>
-                            <select formControlName="tenantId" class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white">
-                              <option value="">Platform Shared Pool</option>
-                              @for (tn of store.allTenants(); track tn.id) {
-                                <option [value]="tn.id">{{ tn.name }} ({{ tn.slug }})</option>
-                              }
-                            </select>
-                          </label>
-
-                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('Daily Key Request Cap', 'দৈনিক রিকোয়েস্ট সীমা') }}</span>
-                            <input
-                              type="number"
-                              formControlName="dailyLimit"
-                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
-                            />
-                          </label>
-
-                          <label class="sm:col-span-2 block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('API Key / Bearer Secret *', 'API কী / সিক্রেট *') }}</span>
-                            <input
-                              type="password"
-                              formControlName="keyValue"
-                              placeholder="Enter courier provider API token"
-                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
-                            />
-                          </label>
-
-                          <div class="sm:col-span-2">
-                            <button
-                              type="submit"
-                              [disabled]="fraudKeyForm.invalid || savingFraudAdmin()"
-                              class="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 dark:bg-white px-4 py-2.5 text-xs font-semibold text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-50"
-                            >
-                              <mat-icon class="!text-[16px] !w-4 !h-4">vpn_key</mat-icon>
-                              <span>{{ i18n.bi('Encrypt & Add to Key Pool', 'এনক্রিপ্ট করে পুলে যোগ করুন') }}</span>
-                            </button>
-                          </div>
-                        </form>
-
-                        <!-- Existing Masked Keys -->
-                        <div class="space-y-2">
-                          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
-                            {{ i18n.bi('Configured Pool Keys', 'সক্রিয় পুল কী তালিকা') }} ({{ fraudApiKeys().length }})
-                          </p>
-                          @if (fraudApiKeys().length === 0) {
-                            <p class="rounded-xl border border-dashed border-slate-200 dark:border-white/15 p-4 text-center text-slate-500">
-                              {{ i18n.bi('No pool keys added yet. Environment BD_COURIER_API_KEY is used as fallback if set.', 'কোনো পুল কী নেই। পরিবেশ ভেরিয়েবল ব্যাকআপ হিসেবে কাজ করবে।') }}
-                            </p>
-                          } @else {
-                            <div class="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                              @for (k of fraudApiKeys(); track k.id) {
-                                <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3.5 py-2.5">
-                                  <div class="min-w-0">
-                                    <div class="flex items-center gap-2">
-                                      <span class="font-bold text-slate-950 dark:text-white">{{ k.courierName }}</span>
-                                      <span class="font-mono text-[11px] text-slate-500 dark:text-neutral-400">{{ k.maskedKeyPreview }}</span>
-                                      <span
-                                        [class]="
-                                          k.status === 'active'
-                                            ? 'rounded px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-50 text-emerald-700'
-                                            : 'rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-700'
-                                        "
-                                      >
-                                        {{ k.status }}
-                                      </span>
-                                    </div>
-                                    <p class="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-neutral-400 tabular-nums">
-                                      {{ k.allocationType }} · {{ k.tenantId || 'Shared' }} · {{ k.usedToday }} / {{ k.dailyLimit }} today
-                                    </p>
-                                  </div>
-                                  <div class="flex items-center gap-1.5 shrink-0">
-                                    <button
-                                      type="button"
-                                      (click)="toggleFraudKeyStatus(k)"
-                                      class="rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
-                                    >
-                                      {{ k.status === 'active' ? 'Pause' : 'Activate' }}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      (click)="revokeFraudKey(k.id)"
-                                      class="rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
-                                    >
-                                      Revoke
-                                    </button>
-                                  </div>
-                                </div>
-                              }
-                            </div>
-                          }
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- RIGHT: STORE QUOTAS, CREDITS & VERIFICATION GATEWAY CONFIG -->
-                    <div class="lg:col-span-6 space-y-5">
-                      <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-6 space-y-4 shadow-xs">
-                        <div>
-                          <h2 class="text-sm font-bold text-slate-950 dark:text-white">
-                            {{ i18n.bi('Tenant Fraud Quota & Verification Access', 'স্টোর ফ্রড কোটা ও ভেরিফিকেশন গেটওয়ে') }}
-                          </h2>
-                          <p class="text-[11px] text-slate-500 dark:text-neutral-400">
-                            {{ i18n.bi('Assign daily lookup limits, top-up purchased credit packs, and authorize SMS/WhatsApp/Email channels per store.', 'প্রতিটি স্টোরের জন্য দৈনিক চেক কোটা, ক্রেডিট প্যাক এবং OTP চ্যানেল অনুমোদন করুন।') }}
-                          </p>
-                        </div>
-
-                        <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                          <span>{{ i18n.bi('Target Merchant Store', 'টার্গেট স্টোর') }}</span>
-                          <select
-                            [value]="selectedFraudTenantId()"
-                            (change)="onSelectFraudTenant($any($event.target).value)"
-                            class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 text-slate-950 dark:text-white"
-                          >
-                            @for (tn of store.allTenants(); track tn.id) {
-                              <option [value]="tn.id">{{ tn.name }} ({{ tn.id }})</option>
-                            }
-                          </select>
-                        </label>
-
-                        @if (fraudTenantUsage(); as usage) {
-                          <div class="grid grid-cols-3 gap-2.5">
-                            <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
-                              <p class="text-[10px] font-semibold text-slate-500 uppercase">Daily Quota</p>
-                              <p class="mt-1 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
-                                {{ usage.quota.checksUsedToday }} / {{ usage.quota.dailyCheckLimit }}
-                              </p>
-                            </div>
-                            <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
-                              <p class="text-[10px] font-semibold text-slate-500 uppercase">Remaining</p>
-                              <p class="mt-1 font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                {{ usage.quota.remainingDailyChecks }}
-                              </p>
-                            </div>
-                            <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3">
-                              <p class="text-[10px] font-semibold text-slate-500 uppercase">Extra Credits</p>
-                              <p class="mt-1 font-mono text-sm font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
-                                {{ usage.quota.purchasedCreditsRemaining }}
-                              </p>
-                            </div>
-                          </div>
-                        }
-
-                        <form [formGroup]="fraudQuotaForm" (ngSubmit)="saveTenantQuota()" class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-4">
-                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('Daily Check Quota Limit', 'দৈনিক চেক কোটা') }}</span>
-                            <input
-                              type="number"
-                              formControlName="dailyLimit"
-                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
-                            />
-                          </label>
-                          <label class="block font-medium text-slate-700 dark:text-neutral-200">
-                            <span>{{ i18n.bi('Add Purchased Credits', 'ক্রেডিট যোগ করুন') }}</span>
-                            <input
-                              type="number"
-                              formControlName="creditsToAdd"
-                              class="mt-1 w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2 font-mono text-slate-950 dark:text-white"
-                            />
-                          </label>
-                          <div class="sm:col-span-2 flex flex-wrap items-center gap-2">
-                            <button
-                              type="submit"
-                              [disabled]="savingFraudAdmin()"
-                              class="rounded-xl bg-slate-950 dark:bg-white px-4 py-2 text-xs font-semibold text-white dark:text-slate-950 hover:opacity-90"
-                            >
-                              {{ i18n.bi('Save Daily Quota', 'দৈনিক কোটা সেভ') }}
-                            </button>
-                            <button
-                              type="button"
-                              (click)="grantTenantCredits()"
-                              [disabled]="savingFraudAdmin()"
-                              class="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
-                            >
-                              {{ i18n.bi('+ Grant Credit Pack', '+ ক্রেডিট প্যাক দিন') }}
-                            </button>
-                          </div>
-                        </form>
-
-                        <!-- Verification Channels Super Admin Control -->
-                        <div class="space-y-2.5">
-                          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
-                            {{ i18n.bi('Verification Channel Permissions', 'ভেরিফিকেশন চ্যানেল অনুমোদন') }}
-                          </p>
-                          @for (ch of fraudTenantChannels(); track ch.channel) {
-                            <div class="space-y-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-3.5 py-3">
-                              <div class="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                  <p class="font-bold text-slate-950 dark:text-white">{{ ch.displayName }}</p>
-                                  <p class="text-[11px] font-mono text-slate-500 dark:text-neutral-400">
-                                    {{ ch.secretConfigured ? 'Configured · Active' : 'Auto (Awaiting Token)' }} · Cap {{ ch.dailyCap }}/day · {{ ch.allowedBySuperAdmin ? 'Allowed' : 'Locked' }}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  (click)="toggleSuperAdminChannelAllowance(ch.channel, !ch.allowedBySuperAdmin)"
-                                  [class]="
-                                    ch.allowedBySuperAdmin
-                                      ? 'rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100'
-                                      : 'rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-200'
-                                  "
-                                >
-                                  {{ ch.allowedBySuperAdmin ? 'Allowed (Lock)' : 'Locked (Allow)' }}
-                                </button>
-                              </div>
-                              <div class="flex items-center gap-2">
-                                <input
-                                  type="password"
-                                  [value]="fraudChannelSecretDrafts()[ch.channel]"
-                                  (input)="setFraudChannelSecretDraft(ch.channel, $any($event.target).value)"
-                                  [placeholder]="ch.secretConfigured ? 'Update token / API secret (optional)' : 'Paste gateway API token to auto-activate'"
-                                  class="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-neutral-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-950 dark:text-white"
-                                />
-                                <button
-                                  type="button"
-                                  [disabled]="!fraudChannelSecretDrafts()[ch.channel].trim() || savingFraudAdmin()"
-                                  (click)="saveSuperAdminChannelSecret(ch.channel)"
-                                  class="shrink-0 rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
-                                >
-                                  {{ i18n.bi('Save & Auto-Activate', 'সেভ ও অ্যাক্টিভ') }}
-                                </button>
-                              </div>
-                            </div>
-                          }
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                } @else {
-                  <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
                   <!-- Main Unified Form Column -->
                   <div class="lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/76 dark:bg-white/[0.06] backdrop-blur-md p-6 shadow-[0_4px_24px_-4px_rgba(15,23,42,0.05)] dark:shadow-none">
                     <form [formGroup]="cmsForm" (ngSubmit)="saveCms()" class="space-y-5 text-xs">
@@ -2879,7 +3392,6 @@ interface SuperNavSection {
                     }
                   </div>
                 </div>
-                }
               </div>
             }
 
@@ -2920,6 +3432,799 @@ interface SuperNavSection {
                 }
               </div>
             }
+
+            <!-- PUSH & ALERTS HUB -->
+            @if (activeTab() === 'notifications_hub') {
+              <div class="space-y-6">
+                <!-- Live Platform Alert Cards + Dual Mode Switcher (Alerts Inbox vs Broadcast Studio) -->
+                <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/85 dark:bg-white/[0.06] backdrop-blur-md px-5 py-4 shadow-xs">
+                  <div>
+                    <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                      {{ i18n.bi('Super Admin Notification & Push Center', 'সুপার অ্যাডমিন নোটিফিকেশন ও পুশ সেন্টার') }}
+                    </h2>
+                    <p class="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
+                      {{ i18n.bi(
+                        'Monitor incoming store registrations, billing requests, tickets & fraud alerts — or dispatch targeted broadcasts to any store.',
+                        'সব স্টোর থেকে আসা অ্যালার্ট ইনবক্সে দেখুন অথবা নির্দিষ্ট বা সকল স্টোরে পুশ নোটিফিকেশন পাঠান।'
+                      ) }}
+                    </p>
+                  </div>
+
+                  <div class="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-100/85 dark:bg-neutral-900 p-1">
+                    <button
+                      type="button"
+                      (click)="notificationsHubTab.set('inbox')"
+                      class="rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all flex items-center gap-1.5"
+                      [class]="
+                        notificationsHubTab() === 'inbox'
+                          ? 'bg-[#032679] text-white shadow-xs dark:bg-amber-400 dark:text-slate-950'
+                          : 'text-slate-600 dark:text-neutral-300 hover:text-slate-950 dark:hover:text-white'
+                      "
+                    >
+                      <mat-icon class="!text-[16px] !w-4 !h-4">inbox</mat-icon>
+                      <span>{{ i18n.bi('Platform Alerts Inbox', 'অ্যালার্ট ইনবক্স') }}</span>
+                      @if (store.unreadSuperAdminNotificationCount() > 0) {
+                        <span class="rounded-full bg-[#ea580c] px-1.5 py-0.2 font-mono text-[10px] font-bold text-white">
+                          {{ store.unreadSuperAdminNotificationCount() }}
+                        </span>
+                      }
+                    </button>
+
+                    <button
+                      type="button"
+                      (click)="notificationsHubTab.set('broadcast')"
+                      class="rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all flex items-center gap-1.5"
+                      [class]="
+                        notificationsHubTab() === 'broadcast'
+                          ? 'bg-[#032679] text-white shadow-xs dark:bg-amber-400 dark:text-slate-950'
+                          : 'text-slate-600 dark:text-neutral-300 hover:text-slate-950 dark:hover:text-white'
+                      "
+                    >
+                      <mat-icon class="!text-[16px] !w-4 !h-4">campaign</mat-icon>
+                      <span>{{ i18n.bi('Broadcast Studio', 'পুশ ব্রডকাস্ট স্টুডিও') }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Live Platform Alert Cards -->
+                <div class="grid gap-4 md:grid-cols-3">
+                  <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-5 shadow-xs space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="inline-flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                        <mat-icon class="!text-[18px] text-[#f37700]">payments</mat-icon>
+                        {{ i18n.bi('Pending Billing Queue', 'অপেক্ষমাণ বিলিং কিউ') }}
+                      </span>
+                      <span class="rounded-full bg-orange-100 dark:bg-orange-500/20 px-2.5 py-0.5 font-mono text-xs font-bold text-[#ea580c] dark:text-orange-300 tabular-nums">
+                        {{ pendingBillingCount() }}
+                      </span>
+                    </div>
+                    <p class="text-[11.5px] text-slate-500 dark:text-neutral-400">
+                      {{ i18n.bi('Manual bKash / Nagad / Bank subscription & add-on requests waiting review.', 'রিভিউয়ের অপেক্ষায় থাকা ম্যানুয়াল সাবস্ক্রিপশন ও অ্যাড-অন রিকোয়েস্ট।') }}
+                    </p>
+                    <button
+                      type="button"
+                      (click)="activeTab.set('billing')"
+                      class="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition-opacity"
+                    >
+                      <span>{{ i18n.bi('Review Billing Queue', 'বিলিং কিউ দেখুন') }}</span>
+                      <mat-icon class="!text-[15px] !w-4 !h-4">arrow_forward</mat-icon>
+                    </button>
+                  </div>
+
+                  <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-5 shadow-xs space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="inline-flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                        <mat-icon class="!text-[18px] text-indigo-600 dark:text-indigo-400">support_agent</mat-icon>
+                        {{ i18n.bi('Open Support Tickets', 'অপেক্ষমাণ সাপোর্ট টিকিট') }}
+                      </span>
+                      <span class="rounded-full bg-indigo-100 dark:bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                        {{ openSupportTicketsCount() }}
+                      </span>
+                    </div>
+                    <p class="text-[11.5px] text-slate-500 dark:text-neutral-400">
+                      {{ i18n.bi('Merchant helpdesk threads awaiting resolution or status follow-up.', 'মার্চেন্ট সাপোর্ট ও সমাধানের অপেক্ষায় থাকা টিকিট।') }}
+                    </p>
+                    <button
+                      type="button"
+                      (click)="activeTab.set('support')"
+                      class="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition-colors"
+                    >
+                      <span>{{ i18n.bi('Open Tickets', 'টিকিট দেখুন') }}</span>
+                      <mat-icon class="!text-[15px] !w-4 !h-4">arrow_forward</mat-icon>
+                    </button>
+                  </div>
+
+                  <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-5 shadow-xs space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="inline-flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                        <mat-icon class="!text-[18px] text-emerald-600 dark:text-emerald-400">store</mat-icon>
+                        {{ i18n.bi('Registered Stores', 'রেজিস্টার্ড স্টোর') }}
+                      </span>
+                      <span class="rounded-full bg-emerald-100 dark:bg-emerald-500/20 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {{ store.allTenants().length }}
+                      </span>
+                    </div>
+                    <p class="text-[11.5px] text-slate-500 dark:text-neutral-400">
+                      {{ i18n.bi('Latest merchant workspaces registered across Ecomsentrix.', 'ইকমসেন্ট্রিক্সে সম্প্রতি রেজিস্টার্ড মার্চেন্ট স্টোরসমূহ।') }}
+                    </p>
+                    <button
+                      type="button"
+                      (click)="activeTab.set('tenants')"
+                      class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-neutral-100 hover:bg-slate-50 dark:hover:bg-white/10 transition-colors"
+                    >
+                      <span>{{ i18n.bi('Manage Stores', 'স্টোর দেখুন') }}</span>
+                      <mat-icon class="!text-[15px] !w-4 !h-4">arrow_forward</mat-icon>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- SUB-TAB 1: PLATFORM ALERTS INBOX (All Incoming Store Activities) -->
+                @if (notificationsHubTab() === 'inbox') {
+                  <div class="space-y-4">
+                    <!-- Focused Full Alert Reader Card -->
+                    @if (focusedSaAlert(); as focusedAlert) {
+                      <div class="rounded-2xl border-2 border-[#032679]/35 dark:border-amber-400/40 bg-gradient-to-br from-blue-50/75 via-white to-orange-50/40 dark:from-neutral-900 dark:via-neutral-900/95 dark:to-amber-500/10 p-5 shadow-sm space-y-3 text-xs">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                          <div class="flex items-start gap-3 min-w-0 flex-1">
+                            <span
+                              [class]="
+                                'mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-2xs ' +
+                                saAlertBadgeClass(focusedAlert.type)
+                              "
+                            >
+                              <mat-icon class="!text-[20px] !w-5 !h-5">{{ saAlertTypeIcon(focusedAlert.type) }}</mat-icon>
+                            </span>
+                            <div class="min-w-0 flex-1">
+                              <div class="flex flex-wrap items-center gap-2">
+                                <span class="rounded-md bg-[#032679] dark:bg-amber-400 px-2 py-0.5 font-mono text-[10px] font-bold text-white dark:text-slate-950">
+                                  {{ i18n.bi('FULL ALERT DETAILS', 'বিস্তারিত অ্যালার্ট') }}
+                                </span>
+                                <span class="rounded bg-slate-100 dark:bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:text-neutral-300">
+                                  {{ focusedAlert.type }}
+                                </span>
+                                @if (focusedAlert.tenantName) {
+                                  <span class="rounded bg-blue-50 dark:bg-white/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#032679] dark:text-amber-300">
+                                    {{ focusedAlert.tenantName }}
+                                  </span>
+                                }
+                              </div>
+                              <h3 class="mt-1.5 text-sm font-bold text-slate-950 dark:text-white">
+                                {{ focusedAlert.title }}
+                              </h3>
+                              <p class="mt-1.5 text-xs text-slate-700 dark:text-neutral-200 leading-relaxed whitespace-pre-line">
+                                {{ focusedAlert.body }}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              (click)="jumpToAlertTargetModule(focusedAlert)"
+                              class="inline-flex items-center gap-1 rounded-lg bg-[#032679] dark:bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-white dark:text-slate-950 hover:opacity-90"
+                            >
+                              <span>{{ saAlertTargetActionLabel(focusedAlert.targetTab) }}</span>
+                              <mat-icon class="!text-[14px] !w-3.5 !h-3.5">arrow_forward</mat-icon>
+                            </button>
+                            <button
+                              type="button"
+                              (click)="deleteSingleSaInboxAlert(focusedAlert)"
+                              class="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-500/30 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-50"
+                            >
+                              <mat-icon class="!text-[14px] !w-3.5 !h-3.5">delete_outline</mat-icon>
+                              <span>{{ i18n.bi('Delete', 'মুছুন') }}</span>
+                            </button>
+                            <button
+                              type="button"
+                              (click)="focusedSaAlertId.set(null)"
+                              class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-50"
+                            >
+                              <mat-icon class="!text-[14px] !w-3.5 !h-3.5">close</mat-icon>
+                              <span>{{ i18n.bi('Close', 'বন্ধ') }}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    }
+
+                    <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/85 dark:bg-white/[0.06] backdrop-blur-md overflow-hidden shadow-xs text-xs">
+                      <!-- Filter & Queue Mode Header -->
+                      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-white/10 px-5 py-3.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <!-- Unread Queue vs Read History Toggle -->
+                          <div class="inline-flex items-center rounded-xl border border-slate-200 dark:border-white/15 bg-slate-100/80 dark:bg-neutral-900 p-0.5">
+                            <button
+                              type="button"
+                              (click)="setSaInboxView('unread')"
+                              class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors flex items-center gap-1.5"
+                              [class]="
+                                saInboxView() === 'unread'
+                                  ? 'bg-[#032679] text-white shadow-2xs dark:bg-amber-400 dark:text-slate-950'
+                                  : 'text-slate-600 dark:text-neutral-400 hover:text-slate-950'
+                              "
+                            >
+                              <span>{{ i18n.bi('Unread Queue', 'অপঠিত কিউ') }}</span>
+                              <span class="rounded-full bg-white/20 dark:bg-black/15 px-1.5 py-0.2 font-mono text-[10px]">
+                                {{ saUnreadCountInFilter() }}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              (click)="setSaInboxView('history')"
+                              class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors flex items-center gap-1.5"
+                              [class]="
+                                saInboxView() === 'history'
+                                  ? 'bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-950'
+                                  : 'text-slate-600 dark:text-neutral-400 hover:text-slate-950'
+                              "
+                            >
+                              <span>{{ i18n.bi('Read History', 'পঠিত হিস্ট্রি') }}</span>
+                              <span class="rounded-full bg-slate-200/70 dark:bg-white/15 px-1.5 py-0.2 font-mono text-[10px]">
+                                {{ saReadCountInFilter() }}
+                              </span>
+                            </button>
+                          </div>
+
+                          <!-- Category Filter Pills -->
+                          <div class="flex flex-wrap gap-1.5">
+                            @for (f of saAlertTypeFilters; track f.key) {
+                              <button
+                                type="button"
+                                (click)="saAlertTypeFilter.set(f.key)"
+                                class="rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors"
+                                [class]="
+                                  saAlertTypeFilter() === f.key
+                                    ? 'border-slate-950 bg-slate-950 text-white dark:border-white dark:bg-white dark:text-slate-950'
+                                    : 'border-slate-200 dark:border-white/15 text-slate-600 dark:text-neutral-300 hover:bg-slate-50 dark:hover:bg-white/10'
+                                "
+                              >
+                                {{ i18n.bi(f.en, f.bn) }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          (click)="store.refreshServerSuperAdminNotifications()"
+                          class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-50 dark:hover:bg-white/10"
+                        >
+                          <mat-icon class="!text-[14px] !w-3.5 !h-3.5">refresh</mat-icon>
+                          <span>{{ i18n.bi('Sync Alerts', 'রিফ্রেশ') }}</span>
+                        </button>
+                      </div>
+
+                      <!-- Select All & Bulk Action Bar -->
+                      @if (filteredSaInbox().length > 0) {
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.02] px-5 py-2.5">
+                          <label class="inline-flex items-center gap-2.5 cursor-pointer select-none font-semibold text-slate-800 dark:text-neutral-200">
+                            <input
+                              type="checkbox"
+                              [checked]="isAllSaInboxSelected()"
+                              (change)="toggleSelectAllSaInbox()"
+                              class="h-4 w-4 rounded border-slate-300 accent-[#032679]"
+                            />
+                            <span>
+                              {{ i18n.bi('Select All in View', 'সবগুলো সিলেক্ট করুন') }}
+                              @if (selectedSaInboxIds().length > 0) {
+                                <span class="ml-1 rounded-full bg-[#032679]/10 dark:bg-amber-400/20 px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#032679] dark:text-amber-300">
+                                  {{ selectedSaInboxIds().length }} {{ i18n.bi('selected', 'টি সিলেক্টেড') }}
+                                </span>
+                              }
+                            </span>
+                          </label>
+
+                          <div class="flex flex-wrap items-center gap-2">
+                            @if (saInboxView() === 'unread') {
+                              <button
+                                type="button"
+                                (click)="markSelectedSaInboxRead()"
+                                [disabled]="selectedSaInboxIds().length === 0"
+                                class="inline-flex items-center gap-1 rounded-lg bg-[#032679] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-40"
+                              >
+                                <mat-icon class="!text-[14px] !w-3.5 !h-3.5">done_all</mat-icon>
+                                <span>{{ i18n.bi('Mark Selected Read', 'সিলেক্টেড পঠিত করুন') }}</span>
+                              </button>
+                            }
+                            <button
+                              type="button"
+                              (click)="clearSelectedSaInbox()"
+                              [disabled]="selectedSaInboxIds().length === 0"
+                              class="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50/80 dark:bg-red-500/10 px-3 py-1.5 text-[11px] font-semibold text-red-600 dark:text-red-300 hover:bg-red-100 disabled:opacity-40"
+                            >
+                              <mat-icon class="!text-[14px] !w-3.5 !h-3.5">delete_sweep</mat-icon>
+                              <span>{{ i18n.bi('Clear Selected', 'সিলেক্টেড মুছুন') }}</span>
+                            </button>
+                          </div>
+                        </div>
+                      }
+
+                      @if (filteredSaInbox().length === 0) {
+                        <div class="p-12 text-center text-slate-500 dark:text-neutral-400">
+                          <mat-icon class="!text-[34px] text-slate-300 dark:text-neutral-600">notifications_paused</mat-icon>
+                          <p class="mt-2 font-semibold text-slate-800 dark:text-neutral-200">
+                            {{
+                              saInboxView() === 'unread'
+                                ? i18n.bi('No unread platform alerts in queue', 'অপঠিত কিউতে কোনো প্ল্যাটফর্ম অ্যালার্ট নেই')
+                                : i18n.bi('No read platform alerts in history', 'পঠিত হিস্ট্রিতে কোনো অ্যালার্ট নেই')
+                            }}
+                          </p>
+                          <p class="mt-1 text-[11px]">
+                            {{ i18n.bi('Store registrations, manual subscription TrxIDs, support tickets, domain updates, and fraud shield blocks appear here automatically.', 'স্টোর তৈরি, বিলিং পেমেন্ট, সাপোর্ট টিকিট, কাস্টম ডোমেইন ও ফ্রড ব্লক অ্যালার্ট এখানে স্বয়ংক্রিয়ভাবে জমা হবে।') }}
+                          </p>
+                        </div>
+                      } @else {
+                        <div class="divide-y divide-slate-100 dark:divide-white/10">
+                          @for (n of filteredSaInbox(); track n.id; let idx = $index) {
+                            <div
+                              class="flex flex-wrap items-start justify-between gap-4 px-5 py-4 transition-colors"
+                              [class]="
+                                focusedSaAlertId() === n.id
+                                  ? 'bg-blue-50/70 dark:bg-amber-500/10'
+                                  : !n.isRead
+                                    ? 'bg-orange-50/45 dark:bg-orange-500/[0.06]'
+                                    : ''
+                              "
+                            >
+                              <div class="flex items-start gap-3 min-w-0 flex-1">
+                                <input
+                                  type="checkbox"
+                                  [checked]="isSaInboxSelected(n.id)"
+                                  (change)="toggleSaInboxSelection(n.id)"
+                                  [attr.aria-label]="'Select ' + n.title"
+                                  class="mt-2 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#032679] cursor-pointer"
+                                />
+
+                                <span class="mt-1 inline-flex h-6 min-w-[26px] shrink-0 items-center justify-center rounded-md bg-slate-100 dark:bg-white/10 px-1.5 font-mono text-[10.5px] font-bold text-slate-700 dark:text-neutral-300 tabular-nums">
+                                  {{ idx + 1 < 10 ? '0' + (idx + 1) : idx + 1 }}
+                                </span>
+
+                                <span
+                                  [class]="
+                                    'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ' +
+                                    saAlertBadgeClass(n.type)
+                                  "
+                                >
+                                  <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">{{ saAlertTypeIcon(n.type) }}</mat-icon>
+                                </span>
+                                <div class="min-w-0 flex-1">
+                                  <div class="flex flex-wrap items-center gap-2">
+                                    <span class="rounded bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:text-neutral-300">
+                                      {{ n.type }}
+                                    </span>
+                                    @if (n.tenantName) {
+                                      <span class="rounded bg-blue-50 dark:bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#032679] dark:text-amber-300">
+                                        {{ n.tenantName }}
+                                      </span>
+                                    }
+                                    @if (!n.isRead) {
+                                      <span class="h-2 w-2 rounded-full bg-[#ea580c]"></span>
+                                    }
+                                    <button
+                                      type="button"
+                                      (click)="inspectSaAlertInReader(n)"
+                                      class="font-bold text-slate-950 dark:text-white hover:text-[#032679] dark:hover:text-amber-300 text-left transition-colors"
+                                    >
+                                      {{ n.title }}
+                                    </button>
+                                  </div>
+                                  <p class="mt-1 text-slate-600 dark:text-neutral-300 leading-relaxed">{{ n.body }}</p>
+                                </div>
+                              </div>
+
+                              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  (click)="jumpToAlertTargetModule(n)"
+                                  class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-800 px-2.5 py-1 text-[11px] font-semibold text-[#032679] dark:text-amber-300 hover:bg-slate-50"
+                                >
+                                  <span>{{ saAlertTargetActionLabel(n.targetTab) }}</span>
+                                  <mat-icon class="!text-[13px] !w-3.5 !h-3.5">arrow_forward</mat-icon>
+                                </button>
+                                @if (!n.isRead) {
+                                  <button
+                                    type="button"
+                                    (click)="markSingleSaAlertRead(n)"
+                                    class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-800 px-2.5 py-1 text-[11px] font-semibold text-slate-800 dark:text-neutral-200 hover:bg-slate-100"
+                                  >
+                                    {{ i18n.bi('Mark Read', 'পঠিত') }}
+                                  </button>
+                                }
+                                <button
+                                  type="button"
+                                  (click)="deleteSingleSaInboxAlert(n)"
+                                  [attr.aria-label]="i18n.bi('Delete alert', 'মুছুন')"
+                                  class="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <mat-icon class="!text-[16px] !w-4 !h-4">delete_outline</mat-icon>
+                                </button>
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
+
+                <!-- SUB-TAB 2: BROADCAST STUDIO (Broadcaster Form + Registered Stores Quick-Target + Dispatch History) -->
+                @if (notificationsHubTab() === 'broadcast') {
+                <div class="grid gap-6 lg:grid-cols-12 items-start">
+                  <div class="lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-5 sm:p-6 shadow-xs space-y-4">
+                    <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-white/10 pb-3">
+                      <div class="flex items-center gap-2.5">
+                        <span class="gradient-brand flex h-9 w-9 items-center justify-center rounded-xl text-white shadow-xs">
+                          <mat-icon class="!text-[19px] !w-5 !h-5">campaign</mat-icon>
+                        </span>
+                        <div>
+                          <h2 class="text-sm font-bold text-slate-950 dark:text-white">
+                            {{ i18n.bi('Broadcast Notification to Store Admins', 'স্টোর অ্যাডমিনদের কাস্টম নোটিফিকেশন পাঠান') }}
+                          </h2>
+                          <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                            {{ i18n.bi('Instantly pushes to target store admin inboxes with optional sound & desktop push.', 'লক্ষ্যকৃত স্টোর অ্যাডমিন ইনবক্সে তাৎক্ষণিক সাউন্ড ও ব্রাউজার পুশ অ্যালার্ট পাঠায়।') }}
+                          </p>
+                        </div>
+                      </div>
+                      <span class="rounded-full bg-slate-100 dark:bg-white/10 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-700 dark:text-neutral-200 tabular-nums">
+                        {{ broadcastRecipientTenants().length }} {{ i18n.bi('stores', 'টি স্টোর') }}
+                      </span>
+                    </div>
+
+                    <form [formGroup]="broadcastForm" (ngSubmit)="sendPlatformBroadcast()" class="space-y-4 text-xs">
+                      <!-- 3-Mode Target Audience Selector -->
+                      <div class="space-y-2">
+                        <span class="block font-semibold text-slate-700 dark:text-neutral-300">
+                          {{ i18n.bi('Target Audience', 'টার্গেট অডিয়েন্স') }}
+                        </span>
+                        <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <button
+                            type="button"
+                            (click)="setBroadcastTargetType('ALL')"
+                            class="flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all"
+                            [class]="
+                              broadcastForm.controls.targetType.value === 'ALL'
+                                ? 'border-[#032679] bg-blue-50/80 text-[#032679] shadow-2xs dark:border-amber-400 dark:bg-amber-500/15 dark:text-amber-300'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300'
+                            "
+                          >
+                            <mat-icon class="!text-[18px] !w-[18px] !h-[18px] shrink-0">public</mat-icon>
+                            <div class="min-w-0">
+                              <p class="font-bold truncate">{{ i18n.bi('All Stores', 'সকল স্টোর') }}</p>
+                              <p class="text-[10px] opacity-75 truncate">{{ store.allTenants().length }} {{ i18n.bi('registered', 'টি স্টোর') }}</p>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            (click)="setBroadcastTargetType('PACKAGE')"
+                            class="flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all"
+                            [class]="
+                              broadcastForm.controls.targetType.value === 'PACKAGE'
+                                ? 'border-[#032679] bg-blue-50/80 text-[#032679] shadow-2xs dark:border-amber-400 dark:bg-amber-500/15 dark:text-amber-300'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300'
+                            "
+                          >
+                            <mat-icon class="!text-[18px] !w-[18px] !h-[18px] shrink-0">workspace_premium</mat-icon>
+                            <div class="min-w-0">
+                              <p class="font-bold truncate">{{ i18n.bi('By Package', 'প্যাকেজ অনুযায়ী') }}</p>
+                              <p class="text-[10px] opacity-75 truncate">{{ i18n.bi('Tier filter', 'প্ল্যান ফিল্টার') }}</p>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            (click)="setBroadcastTargetType('STORE')"
+                            class="flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all"
+                            [class]="
+                              broadcastForm.controls.targetType.value === 'STORE'
+                                ? 'border-[#032679] bg-blue-50/80 text-[#032679] shadow-2xs dark:border-amber-400 dark:bg-amber-500/15 dark:text-amber-300'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-white/15 dark:bg-neutral-900 dark:text-neutral-300'
+                            "
+                          >
+                            <mat-icon class="!text-[18px] !w-[18px] !h-[18px] shrink-0">storefront</mat-icon>
+                            <div class="min-w-0">
+                              <p class="font-bold truncate">{{ i18n.bi('Specific Store(s)', 'নির্দিষ্ট স্টোর') }}</p>
+                              <p class="text-[10px] opacity-75 truncate">
+                                {{ selectedBroadcastStoreIds().length }} {{ i18n.bi('selected', 'টি সিলেক্টেড') }}
+                              </p>
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+
+                      @if (broadcastForm.controls.targetType.value === 'PACKAGE') {
+                        <label class="block font-semibold text-slate-700 dark:text-neutral-300">
+                          <span>{{ i18n.bi('Select Subscription Package', 'সাবস্ক্রিপশন প্যাকেজ নির্বাচন করুন') }}</span>
+                          <select
+                            formControlName="targetPackageId"
+                            class="mt-1 w-full rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2.5 text-slate-950 dark:text-white focus:outline-none"
+                          >
+                            @for (pkg of store.packages(); track pkg.id) {
+                              <option [value]="pkg.id">{{ pkg.name }}</option>
+                            }
+                          </select>
+                        </label>
+                      } @else if (broadcastForm.controls.targetType.value === 'STORE') {
+                        <div class="rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-neutral-900/70 p-3 space-y-2.5">
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-semibold text-slate-800 dark:text-neutral-200">
+                              {{ i18n.bi('Select One or More Specific Stores', 'একটি বা একাধিক নির্দিষ্ট স্টোর নির্বাচন করুন') }}
+                            </span>
+                            <div class="flex items-center gap-2 text-[11px]">
+                              <button
+                                type="button"
+                                (click)="selectAllVisibleBroadcastStores()"
+                                class="font-semibold text-[#032679] dark:text-amber-300 hover:underline"
+                              >
+                                {{ i18n.bi('Select visible', 'সব সিলেক্ট') }}
+                              </button>
+                              <span class="text-slate-300 dark:text-white/20">|</span>
+                              <button
+                                type="button"
+                                (click)="clearBroadcastStoreSelection()"
+                                class="font-semibold text-slate-500 hover:text-slate-800 dark:text-neutral-400 dark:hover:text-white"
+                              >
+                                {{ i18n.bi('Clear', 'মুছুন') }}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div class="relative">
+                            <mat-icon class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 !text-[16px] !w-4 !h-4 text-slate-400">search</mat-icon>
+                            <input
+                              type="text"
+                              [value]="broadcastStoreSearch()"
+                              (input)="broadcastStoreSearch.set($any($event.target).value)"
+                              [placeholder]="i18n.bi('Search by store name, /slug, or package...', 'স্টোরের নাম, /slug বা প্যাকেজ দিয়ে খুঁজুন...')"
+                              class="w-full rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-950 pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:border-[#032679] focus:outline-none"
+                            />
+                          </div>
+
+                          <div class="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-white/10 rounded-lg border border-slate-200/80 dark:border-white/10 bg-white dark:bg-neutral-950">
+                            @if (filteredBroadcastStores().length === 0) {
+                              <div class="p-3 text-center text-[11px] text-slate-500">
+                                {{ i18n.bi('No stores match your search.', 'খোঁজা অনুযায়ী কোনো স্টোর পাওয়া যায়নি।') }}
+                              </div>
+                            } @else {
+                              @for (t of filteredBroadcastStores(); track t.id) {
+                                <button
+                                  type="button"
+                                  (click)="toggleBroadcastStoreSelection(t.id)"
+                                  class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors"
+                                  [class]="
+                                    isBroadcastStoreSelected(t.id)
+                                      ? 'bg-blue-50/75 dark:bg-amber-500/10'
+                                      : 'hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                                  "
+                                >
+                                  <div class="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      class="flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors"
+                                      [class]="
+                                        isBroadcastStoreSelected(t.id)
+                                          ? 'border-[#032679] bg-[#032679] text-white dark:border-amber-400 dark:bg-amber-400 dark:text-slate-950'
+                                          : 'border-slate-300 dark:border-white/25 bg-white dark:bg-neutral-900'
+                                      "
+                                    >
+                                      @if (isBroadcastStoreSelected(t.id)) {
+                                        <mat-icon class="!text-[12px] !w-3 !h-3">check</mat-icon>
+                                      }
+                                    </span>
+                                    <div class="min-w-0">
+                                      <p class="font-bold text-slate-900 dark:text-white truncate">{{ t.name }}</p>
+                                      <p class="font-mono text-[10px] text-slate-500 truncate">/{{ t.slug }} · {{ t.packageName || t.packageId }}</p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    class="rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold shrink-0"
+                                    [class]="
+                                      t.subscriptionStatus === 'ACTIVE'
+                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                        : t.subscriptionStatus === 'TRIAL'
+                                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                                          : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                                    "
+                                  >
+                                    {{ t.subscriptionStatus }}
+                                  </span>
+                                </button>
+                              }
+                            }
+                          </div>
+
+                          @if (broadcastRecipientTenants().length > 0) {
+                            <div class="flex flex-wrap gap-1.5 pt-0.5">
+                              @for (sel of broadcastRecipientTenants(); track sel.id) {
+                                <span class="inline-flex items-center gap-1 rounded-full bg-[#032679]/10 px-2.5 py-1 text-[10.5px] font-semibold text-[#032679] dark:bg-amber-500/15 dark:text-amber-300">
+                                  <span>{{ sel.name }}</span>
+                                  <button
+                                    type="button"
+                                    (click)="toggleBroadcastStoreSelection(sel.id)"
+                                    [attr.aria-label]="'Remove ' + sel.name"
+                                    class="hover:opacity-75"
+                                  >
+                                    <mat-icon class="!text-[12px] !w-3 !h-3">close</mat-icon>
+                                  </button>
+                                </span>
+                              }
+                            </div>
+                          }
+                        </div>
+                      }
+
+                      <!-- Quick Notification Templates -->
+                      <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span class="text-[11px] font-semibold text-slate-500 dark:text-neutral-400 mr-1">
+                          {{ i18n.bi('Quick fill:', 'কুইক টেমপ্লেট:') }}
+                        </span>
+                        <button
+                          type="button"
+                          (click)="applyBroadcastPreset('feature')"
+                          class="rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#032679] dark:hover:border-amber-400"
+                        >
+                          {{ i18n.bi('New Feature', 'নতুন ফিচার') }}
+                        </button>
+                        <button
+                          type="button"
+                          (click)="applyBroadcastPreset('maintenance')"
+                          class="rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#032679] dark:hover:border-amber-400"
+                        >
+                          {{ i18n.bi('Maintenance', 'মেইনটেন্যান্স') }}
+                        </button>
+                        <button
+                          type="button"
+                          (click)="applyBroadcastPreset('renewal')"
+                          class="rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#032679] dark:hover:border-amber-400"
+                        >
+                          {{ i18n.bi('Billing / Renewal', 'বিলিং রিমাইন্ডার') }}
+                        </button>
+                      </div>
+
+                      <label class="block font-semibold text-slate-700 dark:text-neutral-300">
+                        <span>{{ i18n.bi('Notification Headline *', 'নোটিফিকেশন শিরোনাম *') }}</span>
+                        <input
+                          id="sa-broadcast-title"
+                          formControlName="title"
+                          maxlength="120"
+                          [placeholder]="i18n.bi('e.g. Scheduled Maintenance or New Feature Launch', 'যেমন: নতুন ফিচার আপডেট বা গুরুত্বপূর্ণ ঘোষণা')"
+                          class="mt-1 w-full rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2.5 text-slate-950 dark:text-white focus:outline-none"
+                        />
+                      </label>
+
+                      <label class="block font-semibold text-slate-700 dark:text-neutral-300">
+                        <span>{{ i18n.bi('Message Body *', 'বিস্তারিত বার্তা *') }}</span>
+                        <textarea
+                          formControlName="body"
+                          rows="3"
+                          maxlength="300"
+                          [placeholder]="i18n.bi('Write concise actionable update for store owners...', 'স্টোর মালিকদের জন্য স্পষ্ট ও সংক্ষিপ্ত তথ্য লিখুন...')"
+                          class="mt-1 w-full rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-neutral-900 px-3 py-2.5 text-slate-950 dark:text-white focus:outline-none"
+                        ></textarea>
+                      </label>
+
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <p class="text-[11px] text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Delivers immediately to', 'তাৎক্ষণিক পাঠানো হবে') }}
+                          <strong class="text-slate-900 dark:text-white">{{ broadcastRecipientTenants().length }}</strong>
+                          {{ i18n.bi('store admin(s).', 'টি স্টোর অ্যাডমিনকে।') }}
+                        </p>
+                        <button
+                          type="submit"
+                          [disabled]="broadcastForm.invalid || sendingBroadcast() || broadcastRecipientTenants().length === 0"
+                          class="inline-flex items-center gap-1.5 rounded-xl bg-[#032679] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50"
+                        >
+                          <mat-icon class="!text-[16px] !w-4 !h-4">send</mat-icon>
+                          <span>
+                            {{
+                              sendingBroadcast()
+                                ? i18n.bi('Dispatching...', 'পাঠানো হচ্ছে...')
+                                : broadcastForm.controls.targetType.value === 'STORE' && broadcastRecipientTenants().length === 1
+                                  ? i18n.bi('Send to Store', 'নির্দিষ্ট স্টোরে পাঠান')
+                                  : i18n.bi('Send Broadcast', 'ব্রডকাস্ট পাঠান')
+                            }}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <!-- Registered Stores Quick-Target List -->
+                  <div class="lg:col-span-5 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md p-5 shadow-xs space-y-3">
+                    <div class="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-2.5">
+                      <div>
+                        <h3 class="text-xs font-bold text-slate-950 dark:text-white">
+                          {{ i18n.bi('Registered Stores', 'রেজিস্টার্ড স্টোর তালিকা') }}
+                        </h3>
+                        <p class="text-[10.5px] text-slate-500 dark:text-neutral-400">
+                          {{ i18n.bi('Click Notify on any store to send a dedicated message.', 'যেকোনো স্টোরে আলাদা নোটিফিকেশন পাঠাতে Notify চাপুন।') }}
+                        </p>
+                      </div>
+                      <span class="font-mono text-[11px] font-bold text-slate-500 tabular-nums">{{ store.allTenants().length }}</span>
+                    </div>
+                    <div class="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-white/10 pr-1">
+                      @for (t of store.allTenants(); track t.id) {
+                        <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <div class="min-w-0">
+                            <p class="font-bold text-slate-900 dark:text-white truncate">{{ t.name }}</p>
+                            <p class="font-mono text-[10.5px] text-slate-500 truncate">/{{ t.slug }} · {{ t.packageName || t.packageId }}</p>
+                          </div>
+                          <div class="flex items-center gap-1.5 shrink-0">
+                            <span
+                              class="rounded-full px-2 py-0.5 font-mono text-[9.5px] font-bold"
+                              [class]="
+                                t.subscriptionStatus === 'ACTIVE'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                  : t.subscriptionStatus === 'TRIAL'
+                                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                                    : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                              "
+                            >
+                              {{ t.subscriptionStatus }}
+                            </span>
+                            <button
+                              type="button"
+                              (click)="selectSingleStoreForBroadcast(t)"
+                              [title]="i18n.bi('Send notification to ' + t.name, t.name + '-এ নোটিফিকেশন পাঠান')"
+                              class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-bold transition-colors"
+                              [class]="
+                                broadcastForm.controls.targetType.value === 'STORE' && isBroadcastStoreSelected(t.id)
+                                  ? 'border-[#032679] bg-[#032679] text-white dark:border-amber-400 dark:bg-amber-400 dark:text-slate-950'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-[#032679] hover:text-[#032679] dark:border-white/15 dark:bg-white/[0.04] dark:text-neutral-200'
+                              "
+                            >
+                              <mat-icon class="!text-[13px] !w-3.5 !h-3.5">notifications_active</mat-icon>
+                              <span>{{ i18n.bi('Notify', 'পাঠান') }}</span>
+                            </button>
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Dispatch History -->
+                <div class="rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md overflow-hidden shadow-xs">
+                  <div class="flex items-center justify-between border-b border-slate-100 dark:border-white/10 px-5 py-3.5">
+                    <h3 class="text-xs font-bold text-slate-950 dark:text-white">
+                      {{ i18n.bi('Sent Broadcast History', 'পাঠানো ব্রডকাস্ট তালিকা') }}
+                    </h3>
+                    <button
+                      type="button"
+                      (click)="loadPlatformBroadcasts()"
+                      class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-50 dark:hover:bg-white/10"
+                    >
+                      <mat-icon class="!text-[14px] !w-3.5 !h-3.5">refresh</mat-icon>
+                      <span>{{ i18n.bi('Refresh', 'রিফ্রেশ') }}</span>
+                    </button>
+                  </div>
+                  @if (loadingBroadcasts()) {
+                    <div class="p-6 text-xs text-slate-500">{{ i18n.bi('Loading dispatch history...', 'হিস্ট্রি লোড হচ্ছে...') }}</div>
+                  } @else if (platformBroadcasts().length === 0) {
+                    <div class="p-6 text-xs text-slate-500">{{ i18n.bi('No platform broadcasts dispatched yet.', 'এখনো কোনো প্ল্যাটফর্ম ব্রডকাস্ট পাঠানো হয়নি।') }}</div>
+                  } @else {
+                    <div class="divide-y divide-slate-100 dark:divide-white/10">
+                      @for (log of platformBroadcasts(); track log.id) {
+                        <div class="px-5 py-3.5 flex flex-wrap items-start justify-between gap-3 text-xs">
+                          <div class="min-w-0 space-y-1">
+                            <p class="font-bold text-slate-950 dark:text-white">{{ log.title }}</p>
+                            <p class="text-slate-600 dark:text-neutral-300">{{ log.body }}</p>
+                          </div>
+                          <div class="text-right shrink-0 space-y-1">
+                            <span class="inline-flex rounded-full bg-slate-100 dark:bg-white/10 px-2.5 py-0.5 font-mono text-[10.5px] font-bold text-slate-700 dark:text-neutral-200">
+                              {{ log.targetLabel || log.targetType }}
+                            </span>
+                            <p class="font-mono text-[10.5px] text-slate-500 tabular-nums">
+                              {{ log.recipientsCount }} {{ i18n.bi('stores', 'টি স্টোর') }}
+                            </p>
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+                }
+              </div>
+            }
           </main>
         }
       </div>
@@ -2928,14 +4233,16 @@ interface SuperNavSection {
     <!-- SUPER ADMIN MOBILE 5-TAB STICKY BOTTOM BAR (< 1024px) -->
     <nav
       aria-label="Super admin mobile navigation"
-      class="fixed bottom-0 left-0 right-0 z-40 w-full grid grid-cols-5 border-t border-slate-200/80 dark:border-white/10 bg-white/82 dark:bg-neutral-950/90 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.06)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.45)] lg:hidden"
+      class="fixed bottom-0 left-0 right-0 z-40 w-full grid grid-cols-5 border-t border-slate-200/80 dark:border-white/10 bg-white/92 dark:bg-neutral-950/94 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.05)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.45)] lg:hidden"
     >
       <button
         type="button"
         (click)="activeTab.set('overview')"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (activeTab() === 'overview' ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (activeTab() === 'overview'
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">space_dashboard</mat-icon>
@@ -2945,8 +4252,10 @@ interface SuperNavSection {
         type="button"
         (click)="activeTab.set('tenants')"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (activeTab() === 'tenants' ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (activeTab() === 'tenants'
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">store</mat-icon>
@@ -2956,33 +4265,42 @@ interface SuperNavSection {
         type="button"
         (click)="activeTab.set('billing')"
         [class]="
-          'relative flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (activeTab() === 'billing' ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (activeTab() === 'billing'
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
-        <mat-icon class="!text-[20px] !w-5 !h-5">payments</mat-icon>
+        <mat-icon class="!text-[20px] !w-5 !h-5">shopping_bag</mat-icon>
         <span>{{ i18n.t('sa.mob_billing') }}</span>
         @if (pendingBillingCount() > 0) {
-          <span class="absolute top-1.5 right-3 font-mono text-[10px] font-bold text-[#f37700] dark:text-orange-400 tabular-nums">
+          <span class="absolute top-1 right-2.5 font-mono text-[10px] font-bold text-[#f37700] dark:text-orange-400 tabular-nums">
             {{ pendingBillingCount() }}
           </span>
         }
       </button>
       <button
         type="button"
-        (click)="activeTab.set('settings')"
+        (click)="openFraudAdminTab()"
         [class]="
-          'flex flex-col items-center justify-center py-2 text-[11px] ' +
-          (activeTab() === 'settings' ? 'text-[#032679] dark:text-orange-400 font-bold' : 'text-slate-500 dark:text-neutral-400')
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (activeTab() === 'fraud_hub'
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
         "
       >
-        <mat-icon class="!text-[20px] !w-5 !h-5">tune</mat-icon>
-        <span>{{ i18n.bi('Settings', 'সেটিংস') }}</span>
+        <mat-icon class="!text-[20px] !w-5 !h-5">verified_user</mat-icon>
+        <span>{{ i18n.bi('Fraud Hub', 'ফ্রড হাব') }}</span>
       </button>
       <button
         type="button"
         (click)="mobileDrawerOpen.set(true)"
-        class="flex flex-col items-center justify-center py-2 text-[11px] text-slate-600 dark:text-neutral-400 hover:text-slate-950 dark:hover:text-white"
+        [class]="
+          'flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ' +
+          (mobileDrawerOpen()
+            ? 'text-[#f37700] dark:text-orange-400 font-bold'
+            : 'text-slate-500 dark:text-neutral-400 font-medium hover:text-slate-900 dark:hover:text-white')
+        "
       >
         <mat-icon class="!text-[20px] !w-5 !h-5">menu</mat-icon>
         <span>{{ i18n.t('sa.mob_menu') }}</span>
@@ -3006,7 +4324,7 @@ interface SuperNavSection {
           <div>
             <div class="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-3">
               <div class="flex items-center gap-2.5">
-                <span class="gradient-brand flex h-8 w-8 items-center justify-center rounded-[7px] dark:rounded-xl text-xs font-extrabold text-white">
+                <span class="gradient-brand flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-[9px] text-xs font-extrabold text-white">
                   ES
                 </span>
                 <div>
@@ -3085,7 +4403,37 @@ interface SuperNavSection {
             </nav>
           </div>
 
-          <div class="border-t border-slate-200 pt-3 mt-4 space-y-2">
+          <div class="border-t border-slate-200 dark:border-white/10 pt-3 mt-4 space-y-2">
+            @if (fb.isSuperAdmin()) {
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  (click)="i18n.toggleLang()"
+                  class="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-2.5 py-2 text-[11.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                >
+                  <mat-icon class="!text-[15px] !w-4 !h-4 text-[#032679] dark:text-orange-400">translate</mat-icon>
+                  <span>{{ i18n.lang() === 'EN' ? 'EN → বাংলা' : 'বাংলা → EN' }}</span>
+                </button>
+                <button
+                  type="button"
+                  (click)="bootstrapCatalog(); mobileDrawerOpen.set(false)"
+                  [disabled]="store.seeding()"
+                  class="flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200/80 dark:border-indigo-400/35 bg-indigo-50/85 dark:bg-indigo-500/20 px-2.5 py-2 text-[11.5px] font-semibold text-indigo-700 dark:text-indigo-200 disabled:opacity-50"
+                >
+                  <mat-icon class="!text-[15px] !w-4 !h-4" [class.animate-spin]="store.seeding()">sync</mat-icon>
+                  <span>{{ store.seeding() ? i18n.t('sa.syncing') : i18n.bi('Sync Catalog', 'সিঙ্ক') }}</span>
+                </button>
+              </div>
+            } @else {
+              <button
+                type="button"
+                (click)="i18n.toggleLang()"
+                class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-neutral-200"
+              >
+                <mat-icon class="!text-[16px] !w-4 !h-4 text-[#032679] dark:text-orange-400">translate</mat-icon>
+                <span>{{ i18n.lang() === 'EN' ? 'EN → বাংলা' : 'বাংলা → EN' }}</span>
+              </button>
+            }
             <a
               routerLink="/admin/dashboard"
               (click)="mobileDrawerOpen.set(false)"
@@ -3161,6 +4509,8 @@ export class SuperAdminPage {
       items: [
         { id: 'tenants', label: 'Tenants & Overrides', labelBn: 'স্টোর ও ওভাররাইড', icon: 'store' },
         { id: 'billing', label: 'Billing Queue', labelBn: 'বিলিং কিউ', icon: 'payments' },
+        { id: 'fraud_hub', label: 'Fraud Hub & DB', labelBn: 'ফ্রড হাব ও ডেটাবেস', icon: 'verified_user' },
+        { id: 'notifications_hub', label: 'Push & Alerts', labelBn: 'পুশ ও অ্যালার্ট', icon: 'notifications_active' },
       ],
     },
     {
@@ -3200,6 +4550,116 @@ export class SuperAdminPage {
   readonly pendingBillingCount = computed(
     () => this.store.subscriptionRequests().filter((r) => r.status === 'PENDING_REVIEW').length,
   );
+  readonly openSupportTicketsCount = computed(
+    () => this.store.supportTickets().filter((t) => t.status !== 'RESOLVED').length,
+  );
+  readonly totalSuperAdminAlertsCount = computed(
+    () => this.store.unreadSuperAdminNotificationCount(),
+  );
+
+  readonly saNotifPopoverOpen = signal(false);
+  readonly selectedSaPopoverIds = signal<string[]>([]);
+  readonly notificationsHubTab = signal<'inbox' | 'broadcast'>('inbox');
+  readonly saInboxView = signal<'unread' | 'history'>('unread');
+  readonly saAlertTypeFilter = signal<'ALL' | SuperAdminNotificationType>('ALL');
+  readonly focusedSaAlertId = signal<string | null>(null);
+  readonly selectedSaInboxIds = signal<string[]>([]);
+
+  readonly saAlertTypeFilters: { key: 'ALL' | SuperAdminNotificationType; en: string; bn: string }[] = [
+    { key: 'ALL', en: 'All Alerts', bn: 'সব অ্যালার্ট' },
+    { key: 'NEW_STORE', en: 'New Stores', bn: 'নতুন স্টোর' },
+    { key: 'BILLING_REQUEST', en: 'Billing', bn: 'বিলিং' },
+    { key: 'SUPPORT_TICKET', en: 'Tickets', bn: 'সাপোর্ট টিকিট' },
+    { key: 'FRAUD_EVENT', en: 'Fraud Blocks', bn: 'ফ্রড ব্লক' },
+    { key: 'DOMAIN_UPDATE', en: 'Domains', bn: 'ডোমেইন' },
+  ];
+
+  readonly saPopoverUnreadAlerts = computed(() =>
+    this.store
+      .superAdminNotifications()
+      .filter((n) => !n.isRead)
+      .slice(0, 4),
+  );
+
+  readonly isAllSaPopoverSelected = computed(() => {
+    const visible = this.saPopoverUnreadAlerts();
+    if (visible.length === 0) return false;
+    const sel = new Set(this.selectedSaPopoverIds());
+    return visible.every((n) => sel.has(n.id));
+  });
+
+  readonly focusedSaAlert = computed<SuperAdminNotification | null>(() => {
+    const id = this.focusedSaAlertId();
+    if (!id) return null;
+    return this.store.superAdminNotifications().find((n) => n.id === id) ?? null;
+  });
+
+  readonly saTypeFilteredAll = computed<SuperAdminNotification[]>(() => {
+    const f = this.saAlertTypeFilter();
+    const all = this.store.superAdminNotifications();
+    return f === 'ALL' ? all : all.filter((n) => n.type === f);
+  });
+
+  readonly saUnreadCountInFilter = computed(
+    () => this.saTypeFilteredAll().filter((n) => !n.isRead).length,
+  );
+
+  readonly saReadCountInFilter = computed(
+    () => this.saTypeFilteredAll().filter((n) => n.isRead).length,
+  );
+
+  readonly filteredSaInbox = computed<SuperAdminNotification[]>(() => {
+    const view = this.saInboxView();
+    return this.saTypeFilteredAll().filter((n) => (view === 'unread' ? !n.isRead : n.isRead));
+  });
+
+  readonly isAllSaInboxSelected = computed(() => {
+    const visible = this.filteredSaInbox();
+    if (visible.length === 0) return false;
+    const sel = new Set(this.selectedSaInboxIds());
+    return visible.every((n) => sel.has(n.id));
+  });
+
+  readonly platformBroadcasts = signal<PlatformBroadcastLog[]>([]);
+  readonly loadingBroadcasts = signal(false);
+  readonly sendingBroadcast = signal(false);
+  readonly broadcastStoreSearch = signal('');
+  readonly selectedBroadcastStoreIds = signal<string[]>([]);
+  readonly broadcastForm = this.formBuilder.nonNullable.group({
+    targetType: ['ALL' as 'ALL' | 'PACKAGE' | 'STORE', [Validators.required]],
+    targetPackageId: ['starter'],
+    targetTenantId: [''],
+    title: ['', [Validators.required, Validators.minLength(3), Validators.maxLength(120)]],
+    body: ['', [Validators.required, Validators.minLength(5), Validators.maxLength(300)]],
+  });
+  readonly broadcastFormTick = signal(0);
+  readonly filteredBroadcastStores = computed(() => {
+    const q = this.broadcastStoreSearch().trim().toLowerCase();
+    const all = this.store.allTenants();
+    if (!q) return all;
+    return all.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.slug.toLowerCase().includes(q) ||
+        (t.packageName || t.packageId).toLowerCase().includes(q),
+    );
+  });
+  readonly broadcastRecipientTenants = computed(() => {
+    this.broadcastFormTick();
+    const v = this.broadcastForm.getRawValue();
+    const all = this.store.allTenants();
+    if (v.targetType === 'PACKAGE') {
+      return all.filter((t) => t.packageId === v.targetPackageId);
+    }
+    if (v.targetType === 'STORE') {
+      const selected = new Set(this.selectedBroadcastStoreIds());
+      if (selected.size === 0 && v.targetTenantId) {
+        selected.add(v.targetTenantId);
+      }
+      return all.filter((t) => selected.has(t.id));
+    }
+    return all;
+  });
 
   readonly enFontOptions = computed(() => {
     const custom = this.store.customFonts().filter((f) => f.language === 'EN');
@@ -3316,6 +4776,54 @@ export class SuperAdminPage {
     whatsapp: '',
     email: '',
   });
+  readonly fraudHubLoading = signal(false);
+  readonly fraudHubFilterTenantId = signal('');
+  readonly fraudHubFilterRisk = signal('');
+  readonly fraudHubFilterDecision = signal('');
+  readonly fraudHubSearchQ = signal('');
+  readonly fraudHubStats = signal<{
+    totalProfiles: number;
+    totalChecks: number;
+    highRiskCount: number;
+    blockedCount: number;
+    activeBdCourierKeys: number;
+    bdCourierCapacityToday: number;
+    bdCourierRemainingToday: number;
+    activeStoresCount: number;
+  }>({
+    totalProfiles: 0,
+    totalChecks: 0,
+    highRiskCount: 0,
+    blockedCount: 0,
+    activeBdCourierKeys: 0,
+    bdCourierCapacityToday: 0,
+    bdCourierRemainingToday: 0,
+    activeStoresCount: 0,
+  });
+  readonly fraudHubProfiles = signal<{
+    id: string;
+    phone: string;
+    maskedPhone: string;
+    totalOrders: number;
+    totalDelivery: number;
+    totalCancel: number;
+    successRate: number;
+    riskScore: number;
+    riskLevel: string;
+    decision: string;
+    dataStatus: string;
+    courierSummary: { courier: string; orders: number }[];
+    lastProviders: { provider: string; status: string }[];
+    storesChecked: string[];
+    lastCheckedAt: string;
+  }[]>([]);
+  readonly fraudHubStoreBreakdown = signal<{
+    tenantId: string;
+    totalChecks: number;
+    blockedCount: number;
+    reviewCount: number;
+    lastCheckAt: string;
+  }[]>([]);
 
   readonly fraudKeyForm = this.formBuilder.nonNullable.group({
     courierName: ['BD Courier', [Validators.required]],
@@ -3439,9 +4947,19 @@ export class SuperAdminPage {
     effect(() => {
       const tab = this.activeTab();
       const isAdmin = this.fb.isSuperAdmin();
-      if (isAdmin && (tab === 'overview' || tab === 'tenants' || tab === 'billing')) {
+      if (isAdmin && (tab === 'overview' || tab === 'tenants' || tab === 'billing' || tab === 'notifications_hub')) {
         void this.refreshSuperAdminData(false);
       }
+      if (isAdmin && tab === 'fraud_hub') {
+        void this.loadFraudAdminWorkspace();
+      }
+      if (isAdmin && tab === 'notifications_hub') {
+        void this.loadPlatformBroadcasts();
+      }
+    });
+
+    this.broadcastForm.valueChanges.pipe().subscribe(() => {
+      this.broadcastFormTick.update((n) => n + 1);
     });
 
     effect(() => {
@@ -4422,6 +5940,24 @@ export class SuperAdminPage {
   }
 
   async resolveTicket(tk: SupportTicket): Promise<void> {
+    if (tk.storageSource === 'SERVER') {
+      const idToken = await this.fb.getFirebaseIdToken();
+      if (!idToken) return;
+      await fetch(`/api/v1/super-admin/support-tickets/${encodeURIComponent(tk.id)}/resolve`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          adminReply: 'Reviewed by Super Admin engineering team and resolved.',
+        }),
+      });
+      const u = this.fb.currentUser();
+      if (u) await this.store.refreshUserContext(u.uid, true);
+      this.toast.show('Ticket resolved', tk.subject, 'success');
+      return;
+    }
     await this.fb.updateDocData('supportTickets', tk.id, {
       status: 'RESOLVED',
       adminReply: 'Reviewed by Super Admin engineering team and resolved.',
@@ -4444,7 +5980,7 @@ export class SuperAdminPage {
   }
 
   openFraudAdminTab(): void {
-    this.settingsSubTab.set('fraud');
+    this.activeTab.set('fraud_hub');
     void this.loadFraudAdminWorkspace();
   }
 
@@ -4469,13 +6005,28 @@ export class SuperAdminPage {
             courierName: string;
             tenantId: string | null;
             allocationType: 'platform' | 'purchased';
-            maskedKeyPreview: string;
+            maskedKeyPreview?: string;
+            maskedPreview?: string;
             dailyLimit: number;
-            usedToday: number;
+            usedToday?: number;
+            usageCount?: number;
             status: string;
           }[];
         };
-        if (Array.isArray(kd.keys)) this.fraudApiKeys.set(kd.keys);
+        if (Array.isArray(kd.keys)) {
+          this.fraudApiKeys.set(
+            kd.keys.map((k) => ({
+              id: k.id,
+              courierName: k.courierName,
+              tenantId: k.tenantId,
+              allocationType: k.allocationType,
+              maskedKeyPreview: k.maskedKeyPreview ?? k.maskedPreview ?? '••••••••',
+              dailyLimit: Number(k.dailyLimit ?? 0),
+              usedToday: Number(k.usedToday ?? k.usageCount ?? 0),
+              status: k.status,
+            })),
+          );
+        }
       }
       if (usageResp.ok) {
         const ud = (await usageResp.json()) as {
@@ -4485,10 +6036,24 @@ export class SuperAdminPage {
             remainingDailyChecks: number;
             purchasedCreditsRemaining: number;
           };
+          summary?: {
+            dailyLimit: number;
+            used: number;
+            remaining: number;
+            purchasedCreditsRemaining: number;
+          };
         };
-        if (ud.quota) {
-          this.fraudTenantUsage.set({ quota: ud.quota });
-          this.fraudQuotaForm.patchValue({ dailyLimit: ud.quota.dailyCheckLimit });
+        const normalizedQuota = ud.quota ?? (ud.summary
+          ? {
+              dailyCheckLimit: Number(ud.summary.dailyLimit ?? 0),
+              checksUsedToday: Number(ud.summary.used ?? 0),
+              remainingDailyChecks: Number(ud.summary.remaining ?? 0),
+              purchasedCreditsRemaining: Number(ud.summary.purchasedCreditsRemaining ?? 0),
+            }
+          : null);
+        if (normalizedQuota) {
+          this.fraudTenantUsage.set({ quota: normalizedQuota });
+          this.fraudQuotaForm.patchValue({ dailyLimit: normalizedQuota.dailyCheckLimit });
         }
       }
       if (chResp.ok) {
@@ -4498,13 +6063,117 @@ export class SuperAdminPage {
             displayName: string;
             allowedBySuperAdmin: boolean;
             secretConfigured: boolean;
-            dailyCap: number;
+            dailyCap?: number;
+            dailyLimit?: number;
           }[];
         };
-        if (Array.isArray(cd.channels)) this.fraudTenantChannels.set(cd.channels);
+        if (Array.isArray(cd.channels)) {
+          this.fraudTenantChannels.set(
+            cd.channels.map((c) => ({
+              channel: c.channel,
+              displayName: c.displayName,
+              allowedBySuperAdmin: c.allowedBySuperAdmin,
+              secretConfigured: c.secretConfigured,
+              dailyCap: Number(c.dailyCap ?? c.dailyLimit ?? 0),
+            })),
+          );
+        }
       }
     } catch {
       // Non-blocking
+    }
+    await this.loadFraudMasterHubDatabase();
+  }
+
+  resolveTenantName(tenantId: string): string {
+    const match = this.store.allTenants().find((t) => t.id === tenantId || t.slug === tenantId);
+    return match ? match.name : tenantId;
+  }
+
+  onFraudHubFilterChange(field: 'tenant' | 'risk' | 'decision', value: string): void {
+    if (field === 'tenant') this.fraudHubFilterTenantId.set(value);
+    else if (field === 'risk') this.fraudHubFilterRisk.set(value);
+    else this.fraudHubFilterDecision.set(value);
+    void this.loadFraudMasterHubDatabase();
+  }
+
+  onFraudHubSearchInput(value: string): void {
+    this.fraudHubSearchQ.set(value);
+    void this.loadFraudMasterHubDatabase();
+  }
+
+  async loadFraudMasterHubDatabase(): Promise<void> {
+    this.fraudHubLoading.set(true);
+    try {
+      const headers = await this.getSuperAdminHeaders();
+      const params = new URLSearchParams();
+      if (this.fraudHubFilterTenantId()) params.set('tenantId', this.fraudHubFilterTenantId());
+      if (this.fraudHubFilterRisk()) params.set('riskLevel', this.fraudHubFilterRisk());
+      if (this.fraudHubFilterDecision()) params.set('decision', this.fraudHubFilterDecision());
+      if (this.fraudHubSearchQ().trim()) params.set('q', this.fraudHubSearchQ().trim());
+      const resp = await fetch(`/api/v1/admin/fraud-hub/database?${params.toString()}`, { headers });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        stats?: {
+          totalProfiles: number;
+          totalChecks: number;
+          highRiskCount: number;
+          blockedCount: number;
+          activeBdCourierKeys: number;
+          bdCourierCapacityToday: number;
+          bdCourierRemainingToday: number;
+          activeStoresCount: number;
+        };
+        profiles?: {
+          id: string;
+          phone: string;
+          maskedPhone: string;
+          totalOrders: number;
+          totalDelivery: number;
+          totalCancel: number;
+          successRate: number;
+          riskScore: number;
+          riskLevel: string;
+          decision: string;
+          dataStatus: string;
+          courierSummary: { courier: string; orders: number }[];
+          lastProviders: { provider: string; status: string }[];
+          storesChecked: string[];
+          lastCheckedAt: string;
+        }[];
+        storeBreakdown?: {
+          tenantId: string;
+          totalChecks: number;
+          blockedCount: number;
+          reviewCount: number;
+          lastCheckAt: string;
+        }[];
+      };
+      if (data.stats) this.fraudHubStats.set(data.stats);
+      if (Array.isArray(data.profiles)) this.fraudHubProfiles.set(data.profiles);
+      if (Array.isArray(data.storeBreakdown)) this.fraudHubStoreBreakdown.set(data.storeBreakdown);
+    } catch {
+      // Non-blocking
+    } finally {
+      this.fraudHubLoading.set(false);
+    }
+  }
+
+  async applyMasterHubDecision(phone: string, decision: 'allow' | 'review' | 'block'): Promise<void> {
+    const headers = await this.getSuperAdminHeaders();
+    const resp = await fetch('/api/v1/admin/fraud-hub/decision', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        phone,
+        decision,
+        tenantId: this.fraudHubFilterTenantId() || 'platform_hub',
+        note: `Super Admin Master Hub override (${decision.toUpperCase()})`,
+      }),
+    });
+    if (resp.ok) {
+      await this.loadFraudMasterHubDatabase();
+      this.toast.show(`Global decision: ${decision.toUpperCase()}`, phone, decision === 'block' ? 'warning' : 'success');
     }
   }
 
@@ -4668,6 +6337,443 @@ export class SuperAdminPage {
       this.toast.show('Error', err instanceof Error ? err.message : 'Unable to save token', 'danger');
     } finally {
       this.savingFraudAdmin.set(false);
+    }
+  }
+
+  async loadPlatformBroadcasts(): Promise<void> {
+    if (!this.fb.isSuperAdmin()) return;
+    this.loadingBroadcasts.set(true);
+    try {
+      const logs = await this.fb.listDocs<PlatformBroadcastLog>('platformBroadcasts');
+      this.platformBroadcasts.set(
+        [...logs].sort((a, b) => String(b.id).localeCompare(String(a.id))),
+      );
+    } catch {
+      // Non-blocking
+    } finally {
+      this.loadingBroadcasts.set(false);
+    }
+  }
+
+  setBroadcastTargetType(mode: 'ALL' | 'PACKAGE' | 'STORE'): void {
+    this.broadcastForm.controls.targetType.setValue(mode);
+    if (mode === 'STORE' && this.selectedBroadcastStoreIds().length === 0) {
+      const firstId = this.store.allTenants()[0]?.id;
+      if (firstId) {
+        this.selectedBroadcastStoreIds.set([firstId]);
+        this.broadcastForm.controls.targetTenantId.setValue(firstId);
+      }
+    }
+    this.broadcastFormTick.update((n) => n + 1);
+  }
+
+  isBroadcastStoreSelected(storeId: string): boolean {
+    return this.selectedBroadcastStoreIds().includes(storeId);
+  }
+
+  toggleBroadcastStoreSelection(storeId: string): void {
+    this.selectedBroadcastStoreIds.update((prev) =>
+      prev.includes(storeId) ? prev.filter((id) => id !== storeId) : [...prev, storeId],
+    );
+    const first = this.selectedBroadcastStoreIds()[0] ?? '';
+    this.broadcastForm.controls.targetTenantId.setValue(first);
+    this.broadcastFormTick.update((n) => n + 1);
+  }
+
+  selectAllVisibleBroadcastStores(): void {
+    const visibleIds = this.filteredBroadcastStores().map((t) => t.id);
+    this.selectedBroadcastStoreIds.update((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    const first = this.selectedBroadcastStoreIds()[0] ?? '';
+    this.broadcastForm.controls.targetTenantId.setValue(first);
+    this.broadcastFormTick.update((n) => n + 1);
+  }
+
+  clearBroadcastStoreSelection(): void {
+    this.selectedBroadcastStoreIds.set([]);
+    this.broadcastForm.controls.targetTenantId.setValue('');
+    this.broadcastFormTick.update((n) => n + 1);
+  }
+
+  selectSingleStoreForBroadcast(t: Tenant): void {
+    this.notificationsHubTab.set('broadcast');
+    this.broadcastForm.controls.targetType.setValue('STORE');
+    this.broadcastForm.controls.targetTenantId.setValue(t.id);
+    this.selectedBroadcastStoreIds.set([t.id]);
+    this.broadcastFormTick.update((n) => n + 1);
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        const el = document.getElementById('sa-broadcast-title') as HTMLInputElement | null;
+        el?.focus();
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 40);
+    }
+  }
+
+  closeHeaderPopovers(): void {
+    this.profileMenuOpen.set(false);
+    this.saNotifPopoverOpen.set(false);
+  }
+
+  toggleSaProfileMenu(): void {
+    this.saNotifPopoverOpen.set(false);
+    this.profileMenuOpen.update((v) => !v);
+  }
+
+  toggleSaNotifPopover(): void {
+    this.profileMenuOpen.set(false);
+    const next = !this.saNotifPopoverOpen();
+    this.saNotifPopoverOpen.set(next);
+    if (next) {
+      void this.store.refreshServerSuperAdminNotifications();
+      const validIds = new Set(
+        this.store
+          .superAdminNotifications()
+          .filter((n) => !n.isRead)
+          .map((n) => n.id),
+      );
+      this.selectedSaPopoverIds.update((ids) => ids.filter((id) => validIds.has(id)));
+    }
+  }
+
+  isSaPopoverAlertSelected(id: string): boolean {
+    return this.selectedSaPopoverIds().includes(id);
+  }
+
+  toggleSaPopoverAlertSelection(id: string): void {
+    this.selectedSaPopoverIds.update((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  toggleSelectAllSaPopoverAlerts(): void {
+    const visibleIds = this.saPopoverUnreadAlerts().map((n) => n.id);
+    if (this.isAllSaPopoverSelected()) {
+      const visibleSet = new Set(visibleIds);
+      this.selectedSaPopoverIds.update((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      this.selectedSaPopoverIds.update((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }
+
+  async markSelectedSaPopoverAlertsRead(): Promise<void> {
+    const sel = new Set(this.selectedSaPopoverIds());
+    if (sel.size === 0) return;
+    const items = this.store.superAdminNotifications().filter((n) => sel.has(n.id));
+    this.selectedSaPopoverIds.set([]);
+    await this.store.markSuperAdminNotificationsRead(items);
+  }
+
+  async clearSelectedSaPopoverAlerts(): Promise<void> {
+    const sel = new Set(this.selectedSaPopoverIds());
+    if (sel.size === 0) return;
+    const items = this.store.superAdminNotifications().filter((n) => sel.has(n.id));
+    this.selectedSaPopoverIds.set([]);
+    await this.store.deleteSuperAdminNotifications(items);
+  }
+
+  async deleteSingleSaPopoverAlert(event: Event, n: SuperAdminNotification): Promise<void> {
+    event.stopPropagation();
+    this.selectedSaPopoverIds.update((prev) => prev.filter((id) => id !== n.id));
+    await this.store.deleteSuperAdminNotification(n);
+  }
+
+  async openSuperAdminAlertFromPopover(n: SuperAdminNotification): Promise<void> {
+    this.saNotifPopoverOpen.set(false);
+    this.selectedSaPopoverIds.update((prev) => prev.filter((id) => id !== n.id));
+    await this.store.markSuperAdminNotificationRead(n);
+    this.activeTab.set('notifications_hub');
+    this.notificationsHubTab.set('inbox');
+    this.focusedSaAlertId.set(n.id);
+  }
+
+  openSuperAdminAlertsInbox(): void {
+    this.saNotifPopoverOpen.set(false);
+    this.activeTab.set('notifications_hub');
+    this.notificationsHubTab.set('inbox');
+  }
+
+  openSuperAdminBroadcastStudio(): void {
+    this.saNotifPopoverOpen.set(false);
+    this.activeTab.set('notifications_hub');
+    this.notificationsHubTab.set('broadcast');
+  }
+
+  setSaInboxView(mode: 'unread' | 'history'): void {
+    this.saInboxView.set(mode);
+    this.selectedSaInboxIds.set([]);
+  }
+
+  isSaInboxSelected(id: string): boolean {
+    return this.selectedSaInboxIds().includes(id);
+  }
+
+  toggleSaInboxSelection(id: string): void {
+    this.selectedSaInboxIds.update((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  toggleSelectAllSaInbox(): void {
+    const visibleIds = this.filteredSaInbox().map((n) => n.id);
+    if (this.isAllSaInboxSelected()) {
+      const visibleSet = new Set(visibleIds);
+      this.selectedSaInboxIds.update((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      this.selectedSaInboxIds.update((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }
+
+  async inspectSaAlertInReader(n: SuperAdminNotification): Promise<void> {
+    this.focusedSaAlertId.set(n.id);
+    this.selectedSaInboxIds.update((prev) => prev.filter((id) => id !== n.id));
+    if (!n.isRead) {
+      await this.store.markSuperAdminNotificationRead(n);
+    }
+  }
+
+  async markSingleSaAlertRead(n: SuperAdminNotification): Promise<void> {
+    this.selectedSaInboxIds.update((prev) => prev.filter((id) => id !== n.id));
+    await this.store.markSuperAdminNotificationRead(n);
+  }
+
+  async markSelectedSaInboxRead(): Promise<void> {
+    const sel = new Set(this.selectedSaInboxIds());
+    if (sel.size === 0) return;
+    const items = this.store.superAdminNotifications().filter((n) => sel.has(n.id));
+    this.selectedSaInboxIds.set([]);
+    await this.store.markSuperAdminNotificationsRead(items);
+  }
+
+  async deleteSingleSaInboxAlert(n: SuperAdminNotification): Promise<void> {
+    this.selectedSaInboxIds.update((prev) => prev.filter((id) => id !== n.id));
+    if (this.focusedSaAlertId() === n.id) {
+      this.focusedSaAlertId.set(null);
+    }
+    await this.store.deleteSuperAdminNotification(n);
+  }
+
+  async clearSelectedSaInbox(): Promise<void> {
+    const sel = new Set(this.selectedSaInboxIds());
+    if (sel.size === 0) return;
+    const items = this.store.superAdminNotifications().filter((n) => sel.has(n.id));
+    this.selectedSaInboxIds.set([]);
+    if (this.focusedSaAlertId() && sel.has(this.focusedSaAlertId()!)) {
+      this.focusedSaAlertId.set(null);
+    }
+    await this.store.deleteSuperAdminNotifications(items);
+  }
+
+  async jumpToAlertTargetModule(n: SuperAdminNotification): Promise<void> {
+    if (!n.isRead) {
+      await this.store.markSuperAdminNotificationRead(n);
+    }
+    const target = n.targetTab || 'overview';
+    if (target === 'fraud_hub') {
+      this.openFraudAdminTab();
+      return;
+    }
+    this.activeTab.set(target);
+  }
+
+  saAlertTypeIcon(type: SuperAdminNotificationType): string {
+    switch (type) {
+      case 'NEW_STORE':
+        return 'storefront';
+      case 'BILLING_REQUEST':
+        return 'payments';
+      case 'SUPPORT_TICKET':
+        return 'support_agent';
+      case 'FRAUD_EVENT':
+        return 'gpp_bad';
+      case 'DOMAIN_UPDATE':
+        return 'language';
+      default:
+        return 'notifications_active';
+    }
+  }
+
+  saAlertBadgeClass(type: SuperAdminNotificationType): string {
+    switch (type) {
+      case 'NEW_STORE':
+        return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+      case 'BILLING_REQUEST':
+        return 'bg-orange-50 text-[#ea580c] dark:bg-orange-500/15 dark:text-orange-300';
+      case 'SUPPORT_TICKET':
+        return 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300';
+      case 'FRAUD_EVENT':
+        return 'bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300';
+      case 'DOMAIN_UPDATE':
+        return 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300';
+      default:
+        return 'bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-neutral-200';
+    }
+  }
+
+  saAlertTargetActionLabel(target: SuperAdminTargetTab): string {
+    switch (target) {
+      case 'billing':
+        return this.i18n.bi('Review Billing', 'বিলিং দেখুন');
+      case 'tenants':
+        return this.i18n.bi('Manage Store', 'স্টোর দেখুন');
+      case 'support':
+        return this.i18n.bi('Open Ticket', 'টিকিট দেখুন');
+      case 'fraud_hub':
+        return this.i18n.bi('Fraud Hub', 'ফ্রড হাব');
+      default:
+        return this.i18n.bi('Open Module', 'মডিউল খুলুন');
+    }
+  }
+
+  applyBroadcastPreset(kind: 'feature' | 'maintenance' | 'renewal'): void {
+    if (kind === 'feature') {
+      this.broadcastForm.patchValue({
+        title: this.i18n.bi('New Platform Feature Live!', 'নতুন ফিচার যুক্ত হয়েছে!'),
+        body: this.i18n.bi(
+          'Visitor Campaigns & Bangla QR Checkout are now live in your Store Admin panel. Explore them today!',
+          'আপনার স্টোর অ্যাডমিনে এখন Visitor Campaigns ও Bangla QR চেকআউট চালু হয়েছে। আজই ব্যবহার করে দেখুন!',
+        ),
+      });
+    } else if (kind === 'maintenance') {
+      this.broadcastForm.patchValue({
+        title: this.i18n.bi('Scheduled System Upgrade Notice', 'নির্ধারিত সিস্টেম আপগ্রেড নোটিশ'),
+        body: this.i18n.bi(
+          'Routine server maintenance will run tonight from 2:00 AM to 2:20 AM BST. Storefronts will stay online.',
+          'আজ রাত ২:০০ থেকে ২:২০ পর্যন্ত সিস্টেম আপগ্রেড চলবে। আপনার স্টোরফ্রন্ট স্বাভাবিক থাকবে।',
+        ),
+      });
+    } else {
+      this.broadcastForm.patchValue({
+        title: this.i18n.bi('Subscription Renewal Reminder', 'সাবস্ক্রিপশন নবায়ন রিমাইন্ডার'),
+        body: this.i18n.bi(
+          'Please verify your active billing cycle under Billing & Packages to ensure uninterrupted store operations.',
+          'নিরবচ্ছিন্ন সেবা পেতে অনুগ্রহ করে Billing & Packages থেকে আপনার সাবস্ক্রিপশন মেয়াদ যাচাই করুন।',
+        ),
+      });
+    }
+    this.broadcastFormTick.update((n) => n + 1);
+  }
+
+  async sendPlatformBroadcast(): Promise<void> {
+    if (this.broadcastForm.invalid || this.sendingBroadcast()) return;
+    const u = this.fb.currentUser();
+    if (!u || !this.fb.isSuperAdmin()) return;
+
+    const v = this.broadcastForm.getRawValue();
+    const recipients = this.broadcastRecipientTenants();
+    if (recipients.length === 0) return;
+
+    this.sendingBroadcast.set(true);
+    try {
+      const nowStamp = Date.now();
+      const logId = `pb_${nowStamp}`;
+      const cleanTitle = v.title.trim().slice(0, 120);
+      const cleanBody = v.body.trim().slice(0, 300);
+      const pkgName =
+        this.store.packages().find((p) => p.id === v.targetPackageId)?.name || v.targetPackageId;
+      const storeLabel =
+        recipients.length === 1
+          ? `Store: ${recipients[0].name}`
+          : `${recipients.length} Stores: ${recipients
+              .slice(0, 3)
+              .map((r) => r.name)
+              .join(', ')}${recipients.length > 3 ? '…' : ''}`;
+      const targetLabel = (
+        v.targetType === 'ALL'
+          ? 'All Registered Stores'
+          : v.targetType === 'PACKAGE'
+            ? `Package: ${pkgName}`
+            : storeLabel
+      ).slice(0, 120);
+
+      const logPayload: PlatformBroadcastLog = {
+        id: logId,
+        title: cleanTitle,
+        body: cleanBody,
+        targetType: v.targetType,
+        ...(v.targetType === 'PACKAGE' ? { targetPackageId: v.targetPackageId } : {}),
+        ...(v.targetType === 'STORE' && recipients[0] ? { targetTenantId: recipients[0].id } : {}),
+        targetLabel,
+        recipientsCount: recipients.length,
+        createdByUid: u.uid,
+        createdAt: this.fb.serverTime(),
+      };
+
+      await this.fb.setDocData('platformBroadcasts', logId, { ...logPayload }, OperationType.CREATE);
+
+      const firestoreRecipients = recipients.filter((t) => t.storageSource !== 'SERVER');
+      const serverRecipients = recipients.filter((t) => t.storageSource === 'SERVER');
+      let dispatched = 0;
+
+      for (let i = 0; i < firestoreRecipients.length; i++) {
+        const t = firestoreRecipients[i];
+        if (t.orderSettings?.notificationPrefs?.notifyOnPlatformBroadcast === false) continue;
+        const nid = sanitizeId(`pb_${nowStamp}_${i}`);
+        const notifPayload: TenantNotification = {
+          id: nid,
+          tenantId: t.id,
+          ownerUid: t.ownerUid,
+          staffUids: t.staffUids ?? [t.ownerUid],
+          type: 'PLATFORM_BROADCAST',
+          title: cleanTitle,
+          body: cleanBody,
+          isRead: false,
+          createdAt: this.fb.serverTime(),
+        };
+        try {
+          await this.fb.setDocData(
+            `tenants/${t.id}/notifications`,
+            nid,
+            { ...notifPayload },
+            OperationType.CREATE,
+          );
+          dispatched++;
+        } catch {
+          // Skip transient tenant permission mismatch without aborting batch
+        }
+      }
+
+      if (serverRecipients.length > 0) {
+        const idToken = await this.fb.getFirebaseIdToken();
+        if (idToken) {
+          try {
+            const resp = await fetch('/api/v1/super-admin/notifications/dispatch', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                storeIds: serverRecipients.map((s) => s.id),
+                title: cleanTitle,
+                body: cleanBody,
+              }),
+            });
+            if (resp.ok) {
+              const data = (await resp.json()) as { dispatched?: number };
+              dispatched += Number(data.dispatched ?? 0);
+            }
+          } catch {
+            // Non-blocking fallback
+          }
+        }
+      }
+
+      this.broadcastForm.patchValue({ title: '', body: '' });
+      this.broadcastFormTick.update((n) => n + 1);
+      await this.loadPlatformBroadcasts();
+      this.toast.show(
+        this.i18n.bi('Broadcast sent', 'ব্রডকাস্ট পাঠানো হয়েছে'),
+        `${dispatched} ${this.i18n.bi('store(s) notified', 'টি স্টোরকে জানানো হয়েছে')}`,
+        'success',
+      );
+    } catch (err) {
+      this.toast.show(
+        this.i18n.bi('Broadcast failed', 'ব্রডকাস্ট পাঠানো যায়নি'),
+        err instanceof Error ? err.message : 'Unable to send notification',
+        'danger',
+      );
+    } finally {
+      this.sendingBroadcast.set(false);
     }
   }
 }

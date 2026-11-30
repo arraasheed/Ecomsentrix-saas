@@ -62,35 +62,36 @@ function toTimestampMs(val: unknown): number | null {
       <!-- Mobile Dismissible Active Package Strip (< lg) with Animated Bubbles -->
       @if (!packageBannerHidden() && saas.activeTenant(); as t) {
         <div
-          class="mobile-pkg-banner pkg-custom-pill lg:hidden flex items-center justify-between gap-3 px-3.5 py-2.5 text-white"
+          class="mobile-pkg-banner pkg-custom-pill lg:hidden flex items-center justify-between gap-2.5 px-3 py-1.5 text-white"
           [style.background]="mobilePackageBtnStyle().backgroundCss"
           [style.border]="mobilePackageBtnStyle().borderCss"
           [style.border-radius]="mobilePackageBtnStyle().borderRadiusCss"
         >
           <app-btn-bubbles [effect]="mobilePackageBtnStyle().localEffectAttr" />
-          <a routerLink="/admin/billing" class="relative z-[2] flex items-center gap-2.5 min-w-0">
-            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 shrink-0">
+          <a routerLink="/admin/billing" class="relative z-[2] flex items-center gap-2 min-w-0">
+            <span class="flex h-6 w-6 items-center justify-center rounded-md bg-white/15 shrink-0">
               <span class="pkg-icon-float">
-                <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-white">{{ mobilePackageIcon() }}</mat-icon>
+                <mat-icon class="!text-[15px] !w-[15px] !h-[15px] text-white">{{ mobilePackageIcon() }}</mat-icon>
               </span>
             </span>
-            <div class="min-w-0">
-              <p class="text-xs font-bold leading-tight truncate">{{ t.packageName || t.packageId }} Package</p>
-              <p class="mt-0.5 text-[11px] text-white/90 tabular-nums leading-tight">
+            <div class="flex flex-wrap items-baseline gap-x-1.5 min-w-0 leading-tight">
+              <span class="text-[11.5px] font-bold truncate">{{ t.packageName || t.packageId }} Package</span>
+              <span class="text-[10.5px] text-white/90 tabular-nums whitespace-nowrap">
+                ·
                 @if (saas.activeSubscriptionLifecycle().isLocked) {
-                  {{ i18n.bi('Expired · Renew in Billing', 'মেয়াদ শেষ · বিলিং থেকে রিনিউ করুন') }}
+                  {{ i18n.bi('Expired · Renew', 'মেয়াদ শেষ') }}
                 } @else if (saas.activeSubscriptionLifecycle().inGracePeriod) {
-                  {{ i18n.bi('Grace', 'গ্রেস') }}: {{ saas.activeSubscriptionLifecycle().graceDaysLeft }} {{ i18n.bi('days left', 'দিন বাকি') }}
+                  {{ i18n.bi('Grace', 'গ্রেস') }} {{ saas.activeSubscriptionLifecycle().graceDaysLeft }}d
                 } @else {
                   {{ saas.activeSubscriptionLifecycle().daysLeft }} {{ i18n.bi('days left', 'দিন বাকি') }}
                 }
-              </p>
+              </span>
             </div>
           </a>
           <button
             type="button"
             (click)="packageBannerHidden.set(true)"
-            class="relative z-[2] text-[11px] font-medium text-white/90 underline underline-offset-2 hover:text-white shrink-0"
+            class="relative z-[2] text-[10.5px] font-medium text-white/90 underline underline-offset-2 hover:text-white shrink-0"
           >
             {{ i18n.bi('Hide', 'লুকান') }}
           </button>

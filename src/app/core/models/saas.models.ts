@@ -1,3 +1,5 @@
+import type { ThemeBuilderConfig } from './theme-builder.models';
+
 export const BLUEPRINT_LIMITS = {
   ID_MAX: 128,
   NAME_MAX: 80,
@@ -11,6 +13,9 @@ export const BLUEPRINT_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
   BD_PHONE_PATTERN: /^(\+?88)?01[3-9]\d{8}$/,
 } as const;
+
+export const DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE =
+  'প্রিয় গ্রাহক, কারিগরি ত্রুটির কারণে এই মুহূর্তে ওয়েবসাইটে অর্ডার গ্রহণ সম্ভব হচ্ছে না। আপনি আপনার অর্ডারটি করার জন্য আমাদের হোয়াটসঅ্যাপে সরাসরি অর্ডার করুন।';
 
 export type FeatureCategory =
   | 'CORE_OPERATIONS'
@@ -39,7 +44,21 @@ export type OrderStatus =
 
 export type PaymentMethod = 'COD' | 'BKASH' | 'NAGAD' | 'SSLCOMMERZ';
 export type PaymentStatus = 'UNPAID' | 'PARTIAL_ADVANCE' | 'PAID';
-export type PixelEventStatus = 'HELD' | 'PENDING_SEND' | 'SENT' | 'FAILED';
+export type PixelCanonicalState =
+  | 'held'
+  | 'queued'
+  | 'sending'
+  | 'sent'
+  | 'retryable_failed'
+  | 'permanent_failed'
+  | 'suppressed';
+export type PixelEventStatus =
+  | PixelCanonicalState
+  | 'HELD'
+  | 'PENDING_SEND'
+  | 'SENT'
+  | 'FAILED';
+export type DelayCapiMilestone = 'order_confirm' | 'delivery_confirm';
 
 export type ButtonEffectStyle = 'RISING_BUBBLES' | 'SOFT_SPARKLE' | 'SHIMMER_SWEEP' | 'GENTLE_DRIFT';
 
@@ -174,14 +193,111 @@ export interface StoreThemeConfig {
   announcementText: string;
   checkoutLanguage: 'EN' | 'BN';
   searchHint: string;
+  builder?: ThemeBuilderConfig;
+  builderDraft?: ThemeBuilderConfig;
+}
+
+export interface CustomDeliveryZone {
+  id: string;
+  name: string;
+  districts: string[];
+  charge: number;
+  estimatedDays?: string;
 }
 
 export interface TenantDeliveryConfig {
+  enabled?: boolean;
+  baseDistrict?: string;
   insideDhakaCharge: number;
   outsideDhakaCharge: number;
   freeDeliveryAbove: number;
   estimatedDaysInside: string;
   estimatedDaysOutside: string;
+  customZones?: CustomDeliveryZone[];
+}
+
+export interface ShopProfileConfig {
+  logoUrl?: string;
+  faviconUrl?: string;
+  contactEmail?: string;
+  description?: string;
+  phoneNumber?: string;
+}
+
+export interface CustomDomainVerification {
+  status: 'UNCONFIGURED' | 'PENDING' | 'VERIFIED';
+  txtRecordName?: string;
+  txtRecordValue?: string;
+  selectedRegistrar?: 'cpanel' | 'hostinger' | 'cloudflare' | 'namecheap' | 'godaddy' | 'other';
+  startedAt?: string;
+  verifiedAt?: string;
+}
+
+export type SelfMfsProvider = 'BKASH' | 'NAGAD' | 'ROCKET' | 'UPAY' | 'OTHER';
+export type SelfMfsAccountType = 'PERSONAL' | 'MERCHANT' | 'AGENT';
+
+export interface SelfMfsAccount {
+  id: string;
+  provider: SelfMfsProvider;
+  accountType: SelfMfsAccountType;
+  holderName?: string;
+  mobileNumber: string;
+  displayName?: string;
+  instructions?: string;
+  qrCodeUrl?: string;
+  isDefault: boolean;
+  enabled: boolean;
+}
+
+export type CodZonePolicy = 'NO_ADVANCE' | 'ADVANCE_REQUIRED' | 'PREPAID_ONLY';
+
+export interface CodZoneRule {
+  zoneId: string; // 'inside' | 'outside' | custom zone id
+  policy: CodZonePolicy;
+  minOrderValue?: number | null;
+  maxOrderValue?: number | null;
+}
+
+export interface GatewayPublicStatus {
+  configured: boolean;
+  environment?: 'SANDBOX' | 'PRODUCTION';
+  baseUrl?: string;
+  updatedAt?: string;
+}
+
+export type BanglaQrMode = 'STATIC' | 'DYNAMIC_API';
+
+export interface BanglaQrConfig {
+  mode: BanglaQrMode;
+  acquirerBank?: string;
+  merchantName?: string;
+  qrImageUrl?: string;
+  emvPayload?: string;
+  autoAmountEmv?: boolean;
+  instructions?: string;
+  requireTrxId?: boolean;
+  environment?: 'SANDBOX' | 'PRODUCTION';
+  apiBaseUrl?: string;
+}
+
+export type CustomPaymentGatewayType = 'MANUAL' | 'API';
+
+export interface CustomPaymentGateway {
+  id: string;
+  name: string;
+  badgeText?: string;
+  brandColor?: string;
+  gatewayType: CustomPaymentGatewayType;
+  accountNumber?: string;
+  accountLabel?: string;
+  instructions?: string;
+  qrImageUrl?: string;
+  requireTrxId?: boolean;
+  apiBaseUrl?: string;
+  environment?: 'SANDBOX' | 'PRODUCTION';
+  configured: boolean;
+  enabled: boolean;
+  sortOrder?: number;
 }
 
 export interface Tenant {
@@ -212,12 +328,34 @@ export interface Tenant {
     bkashEnabled: boolean;
     nagadEnabled: boolean;
     sslcommerzEnabled: boolean;
+    aamarpayEnabled?: boolean;
+    selfMfsEnabled?: boolean;
     advanceDeliveryOnlyOnHighRisk: boolean;
+    paymentNote?: string;
+    selfMfsAccounts?: SelfMfsAccount[];
+    codZoneRules?: CodZoneRule[];
+    banglaQrEnabled?: boolean;
+    banglaQr?: BanglaQrConfig;
+    customGateways?: CustomPaymentGateway[];
+    gatewayStatus?: {
+      aamarpay?: GatewayPublicStatus;
+      bkash?: GatewayPublicStatus;
+      nagad?: GatewayPublicStatus;
+      sslcommerz?: GatewayPublicStatus;
+      banglaQr?: GatewayPublicStatus;
+    };
   };
   orderSettings?: {
     autoConfirm: boolean;
     duplicateGuardMinutes: number;
     preOrderEnabled: boolean;
+    phoneVerificationRequired?: boolean;
+    taxRatePercent?: number;
+    maintenanceEnabled?: boolean;
+    maintenanceMessage?: string;
+    shopProfile?: ShopProfileConfig;
+    domainVerification?: CustomDomainVerification;
+    notificationPrefs?: NotificationAutomationPrefs;
   };
   productSettings?: {
     defaultLowStockThreshold: number;
@@ -228,13 +366,18 @@ export interface Tenant {
     footerNote: string;
   };
   chatWidgetConfig?: {
+    enabled?: boolean;
+    provider?: 'WHATSAPP' | 'MESSENGER' | 'TAWK' | 'CRISP' | 'CUSTOM';
     whatsappNumber: string;
     messengerPageId: string;
     externalDeskUrl: string;
+    smsEnabled?: boolean;
+    smsProvider?: 'BULKSMSBD' | 'SSL_WIRELESS' | 'GREENWEB' | 'MIM_SMS' | 'CUSTOM';
   };
   pixelPublicConfig?: {
     pixelId: string;
     isolateModeEnabled: boolean;
+    delayCapiUntil?: DelayCapiMilestone;
   };
   fraudPublicConfig?: {
     enabled: boolean;
@@ -244,16 +387,28 @@ export interface Tenant {
     autoHoldBelowRate?: number;
     duplicateCooldownMinutes?: number;
     blockedHashes?: string[];
+    fraudBlockPopupMessage?: string;
+    fraudBlockWhatsappNumber?: string;
   };
   marketingConfig?: {
     tiktokPixelId: string;
     tiktokTestMode: boolean;
+    tiktokEnabled?: boolean;
     gtmContainerId: string;
+    gtmEnabled?: boolean;
     gtmManageMetaPixel: boolean;
+    ga4MeasurementId?: string;
+    ga4Enabled?: boolean;
     facebookCatalogEnabled: boolean;
     googleSiteVerification: string;
     socialLoginGoogleEnabled: boolean;
     socialLoginFacebookAppId: string;
+    courierPublicStatus?: {
+      redx?: GatewayPublicStatus;
+      pathao?: GatewayPublicStatus;
+      steadfast?: GatewayPublicStatus;
+      carrybee?: GatewayPublicStatus;
+    };
   };
   policyPages?: TenantPolicyPages;
   storageSource?: 'FIRESTORE' | 'SERVER';
@@ -262,11 +417,22 @@ export interface Tenant {
   updatedAt?: unknown;
 }
 
+export interface TenantSocialLinks {
+  facebook?: string;
+  instagram?: string;
+  twitter?: string;
+  youtube?: string;
+  whatsapp?: string;
+  linkedin?: string;
+}
+
 export interface TenantPolicyPages {
   aboutUs?: string;
   returnPolicy?: string;
+  shippingPolicy?: string;
   termsConditions?: string;
   privacyPolicy?: string;
+  socialLinks?: TenantSocialLinks;
 }
 
 export interface TenantSecrets {
@@ -275,19 +441,38 @@ export interface TenantSecrets {
   ownerEmail: string;
   ownerPhone?: string;
   fraudApiKey?: string;
+  redxBearerToken?: string;
   steadfastApiKey?: string;
   steadfastSecretKey?: string;
   pathaoClientId?: string;
   pathaoClientSecret?: string;
+  pathaoUsername?: string;
+  pathaoPassword?: string;
+  carrybeeClientId?: string;
+  carrybeeClientSecret?: string;
+  carrybeeClientContext?: string;
+  aamarpayStoreId?: string;
+  aamarpaySignatureKey?: string;
   bkashAppKey?: string;
   bkashAppSecret?: string;
+  bkashUsername?: string;
+  bkashPassword?: string;
   nagadMerchantId?: string;
+  nagadPublicKey?: string;
+  nagadPrivateKey?: string;
   sslcommerzStoreId?: string;
+  sslcommerzStorePassword?: string;
+  banglaQrMerchantId?: string;
+  banglaQrTerminalId?: string;
+  banglaQrApiKey?: string;
+  banglaQrApiSecret?: string;
+  customGatewaySecretsJson?: string;
   smsApiKey?: string;
   smsSenderId?: string;
   metaCapiAccessToken?: string;
   metaTestEventCode?: string;
   tiktokAccessToken?: string;
+  tiktokTestEventCode?: string;
   updatedAt?: unknown;
 }
 
@@ -427,6 +612,16 @@ export interface IncompleteOrder {
   updatedAt?: unknown;
 }
 
+export interface PixelDispatchAttempt {
+  attemptNumber: number;
+  httpStatus?: number | null;
+  eventsReceived?: number | null;
+  fbtraceId?: string | null;
+  responseSummary?: string;
+  errorMessage?: string | null;
+  createdAt: string;
+}
+
 export interface PixelIsolateEvent {
   id: string;
   tenantId: string;
@@ -436,12 +631,30 @@ export interface PixelIsolateEvent {
   orderNumber?: string;
   pixelId?: string;
   eventName: 'Purchase';
+  eventId?: string;
   eventValue: number;
   currency?: string;
   status: PixelEventStatus;
+  isolationEnabled?: boolean;
+  delayCapiUntil?: DelayCapiMilestone;
+  customerName?: string;
+  customerPhone?: string;
+  customerEmail?: string;
   fbp?: string;
   fbc?: string;
+  clientIp?: string;
+  clientUserAgent?: string;
+  eventSourceUrl?: string;
+  eventTime?: string;
+  confirmedAt?: string;
+  sentAt?: string;
+  nextRetryAt?: string;
+  retryCount?: number;
+  lastError?: string;
   lastResponse?: string;
+  fbtraceId?: string;
+  lastHttpStatus?: number;
+  dispatchAttempts?: PixelDispatchAttempt[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -646,15 +859,172 @@ export interface StoreOffer {
   updatedAt?: unknown;
 }
 
+export type TenantNotificationType =
+  | 'NEW_ORDER'
+  | 'LOW_STOCK'
+  | 'BILLING_APPROVED'
+  | 'PIXEL_SENT'
+  | 'FRAUD_ALERT'
+  | 'INCOMPLETE_LEAD'
+  | 'PLATFORM_BROADCAST'
+  | 'SYSTEM';
+
+export interface NotificationAutomationPrefs {
+  browserPushEnabled?: boolean;
+  soundAlertEnabled?: boolean;
+  notifyOnNewOrder?: boolean;
+  notifyOnFraudBlock?: boolean;
+  notifyOnIncompleteLead?: boolean;
+  notifyOnLowStock?: boolean;
+  notifyOnPlatformBroadcast?: boolean;
+}
+
 export interface TenantNotification {
   id: string;
   tenantId: string;
   ownerUid: string;
   staffUids?: string[];
-  type: 'NEW_ORDER' | 'LOW_STOCK' | 'BILLING_APPROVED' | 'PIXEL_SENT' | 'SYSTEM';
+  type: TenantNotificationType;
   title: string;
   body: string;
   isRead: boolean;
+  createdAt?: unknown;
+}
+
+export type SuperAdminNotificationType =
+  | 'NEW_STORE'
+  | 'BILLING_REQUEST'
+  | 'SUPPORT_TICKET'
+  | 'FRAUD_EVENT'
+  | 'DOMAIN_UPDATE'
+  | 'SYSTEM';
+
+export type SuperAdminTargetTab =
+  | 'overview'
+  | 'tenants'
+  | 'billing'
+  | 'fraud_hub'
+  | 'notifications_hub'
+  | 'support';
+
+export interface SuperAdminNotification {
+  id: string;
+  type: SuperAdminNotificationType;
+  title: string;
+  body: string;
+  tenantId?: string;
+  tenantName?: string;
+  actorUid?: string;
+  targetTab: SuperAdminTargetTab;
+  isRead: boolean;
+  storageSource?: 'FIRESTORE' | 'SERVER';
+  createdAt?: unknown;
+}
+
+export interface CustomerBroadcast {
+  id: string;
+  tenantId: string;
+  ownerUid: string;
+  staffUids?: string[];
+  title: string;
+  body: string;
+  badgeText?: string;
+  actionUrl?: string;
+  actionLabel?: string;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type CampaignFormat = 'centred_dialog' | 'corner_toast';
+export type CampaignBannerShape = '16:9' | '2:1' | '3:2' | '4:3' | '1:1' | '4:5';
+export type CampaignTextAlign = 'left' | 'center' | 'right';
+export type CampaignButtonStyle = 'solid' | 'outline' | 'text';
+export type CampaignStatus = 'draft' | 'active' | 'paused' | 'scheduled' | 'expired';
+export type CampaignShowTrigger = 'after_seconds' | 'immediately' | 'exit_intent' | 'scroll';
+export type CampaignWherePages = 'all' | 'home' | 'products' | 'custom';
+export type CampaignWhoAudience = 'everyone' | 'new_visitors' | 'returning' | 'logged_in';
+export type CampaignShowAgain = 'once_ever' | 'once_per_session' | 'once_per_day' | 'every_visit';
+
+export interface VisitorCampaignContent {
+  bannerShape: CampaignBannerShape;
+  imageUrl?: string;
+  headline: string;
+  headlineAlign: CampaignTextAlign;
+  message: string;
+  messageAlign: CampaignTextAlign;
+  textAlign: CampaignTextAlign;
+  widthPx: number;
+  showCoupon: boolean;
+  couponCode?: string;
+  couponAlign: CampaignTextAlign;
+  showButton: boolean;
+  buttonText?: string;
+  buttonTarget?: string;
+  buttonColor?: string;
+  buttonStyle: CampaignButtonStyle;
+  buttonAlign: CampaignTextAlign;
+}
+
+export interface VisitorCampaignTargeting {
+  showTrigger: CampaignShowTrigger;
+  waitSeconds: number;
+  wherePages: CampaignWherePages;
+  customPagePattern?: string;
+  whoAudience: CampaignWhoAudience;
+  showAgain: CampaignShowAgain;
+  stayAwayAfterCloseDays: number;
+  startsAt?: string;
+  endsAt?: string;
+}
+
+export interface VisitorCampaign {
+  id: string;
+  tenantId: string;
+  ownerUid: string;
+  staffUids?: string[];
+  name: string;
+  status: CampaignStatus;
+  format: CampaignFormat;
+  content: VisitorCampaignContent;
+  targeting: VisitorCampaignTargeting;
+  shownCount: number;
+  clickedCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export function sanitizeCampaignImageUrl(raw?: string | null): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(s) && s.length <= 200000) {
+    return s;
+  }
+  if (/^https?:\/\//i.test(s) || s.startsWith('/')) {
+    return s.slice(0, 500);
+  }
+  return '';
+}
+
+export function sanitizeCampaignButtonTarget(raw?: string | null): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return 'home';
+  if (/^(javascript|vbscript|data):/i.test(s)) {
+    return 'home';
+  }
+  return s.slice(0, 240);
+}
+
+export interface PlatformBroadcastLog {
+  id: string;
+  title: string;
+  body: string;
+  targetType: 'ALL' | 'PACKAGE' | 'STORE';
+  targetPackageId?: string;
+  targetTenantId?: string;
+  targetLabel?: string;
+  recipientsCount: number;
+  createdByUid: string;
   createdAt?: unknown;
 }
 
@@ -688,6 +1058,7 @@ export interface SupportTicket {
   priority: 'LOW' | 'NORMAL' | 'URGENT';
   status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
   adminReply?: string;
+  storageSource?: 'FIRESTORE' | 'SERVER';
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -1248,4 +1619,68 @@ export function computeFraudTokenHash(blockType: FraudBlockType, raw: string): s
   const norm = normalizeFraudBlockValue(blockType, raw);
   const canonical = `${blockType}::${norm}`;
   return `sh_${fnv1a64(canonical, 0x13)}_${fnv1a64(canonical, 0x7f)}`;
+}
+
+export function normalizePixelState(raw?: string | null): PixelCanonicalState {
+  switch (String(raw ?? '').trim()) {
+    case 'held':
+    case 'HELD':
+      return 'held';
+    case 'queued':
+    case 'PENDING_SEND':
+      return 'queued';
+    case 'sending':
+      return 'sending';
+    case 'sent':
+    case 'SENT':
+      return 'sent';
+    case 'retryable_failed':
+      return 'retryable_failed';
+    case 'permanent_failed':
+    case 'FAILED':
+      return 'permanent_failed';
+    case 'suppressed':
+      return 'suppressed';
+    default:
+      return 'held';
+  }
+}
+
+export function normalizeMetaBdPhone(raw?: string | null): string {
+  let digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00880') && digits.length === 15) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('01') && digits.length === 11) {
+    return `880${digits.slice(1)}`;
+  }
+  if (digits.startsWith('1') && digits.length === 10) {
+    return `880${digits}`;
+  }
+  return digits;
+}
+
+export function maskCustomerPhone(raw?: string | null): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '—';
+  const local = digits.startsWith('8801') && digits.length === 13 ? digits.slice(2) : digits;
+  if (local.length < 7) return `${local.slice(0, 2)}••••`;
+  return `${local.slice(0, 3)}•••••${local.slice(-3)}`;
+}
+
+export function splitFullName(raw?: string | null): { fn: string; ln: string } {
+  const parts = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .filter(Boolean);
+  if (parts.length === 0) return { fn: '', ln: '' };
+  if (parts.length === 1) return { fn: parts[0], ln: '' };
+  return { fn: parts[0], ln: parts.slice(1).join(' ') };
+}
+
+export function deterministicMetaEventId(tenantId: string, orderId: string): string {
+  return `meta_purchase:${tenantId}:${orderId}`;
 }

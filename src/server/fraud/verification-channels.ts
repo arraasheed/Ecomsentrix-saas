@@ -156,7 +156,7 @@ export function storeAdminSaveVerificationPolicy(
   }
   if (
     input.requireFor &&
-    ['REVIEW_HIGH_BLOCK', 'HIGH_BLOCK_ONLY', 'BLOCK_ONLY'].includes(input.requireFor)
+    ['REVIEW_HIGH_BLOCK', 'HIGH_BLOCK_ONLY', 'BLOCK_ONLY', 'REVIEW_ONLY'].includes(input.requireFor)
   ) {
     policy.requireFor = input.requireFor;
   }
@@ -471,12 +471,17 @@ export async function issueVerificationChallenge(params: {
     ]),
   );
 
+  const isEmailDestination = params.destination.includes('@');
   const eligible = orderedCandidates
+    .filter((chName) => (chName === 'email' ? isEmailDestination : true))
     .map((chName) => channels.find((c) => c.channel === chName))
     .filter((c): c is VerificationChannelServerRecord => Boolean(c));
 
   let selected: VerificationChannelServerRecord | null = null;
-  let lastBlockingStatus: VerificationStatusLabel = 'Needs configuration';
+  let lastBlockingStatus: VerificationStatusLabel =
+    !isEmailDestination && params.preferredChannel === 'email'
+      ? 'Needs configuration'
+      : 'Needs configuration';
 
   for (const cand of eligible) {
     if (cand.lastResetDate !== today) {

@@ -208,19 +208,38 @@
         "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "ownerPhone": { "type": "string", "maxLength": 24 },
         "fraudApiKey": { "type": "string", "maxLength": 256 },
+        "redxBearerToken": { "type": "string", "maxLength": 512 },
         "steadfastApiKey": { "type": "string", "maxLength": 256 },
         "steadfastSecretKey": { "type": "string", "maxLength": 256 },
         "pathaoClientId": { "type": "string", "maxLength": 160 },
         "pathaoClientSecret": { "type": "string", "maxLength": 256 },
+        "pathaoUsername": { "type": "string", "maxLength": 160 },
+        "pathaoPassword": { "type": "string", "maxLength": 256 },
+        "carrybeeClientId": { "type": "string", "maxLength": 160 },
+        "carrybeeClientSecret": { "type": "string", "maxLength": 256 },
+        "carrybeeClientContext": { "type": "string", "maxLength": 256 },
+        "aamarpayStoreId": { "type": "string", "maxLength": 160 },
+        "aamarpaySignatureKey": { "type": "string", "maxLength": 256 },
         "bkashAppKey": { "type": "string", "maxLength": 256 },
         "bkashAppSecret": { "type": "string", "maxLength": 256 },
+        "bkashUsername": { "type": "string", "maxLength": 160 },
+        "bkashPassword": { "type": "string", "maxLength": 256 },
         "nagadMerchantId": { "type": "string", "maxLength": 160 },
+        "nagadPublicKey": { "type": "string", "maxLength": 512 },
+        "nagadPrivateKey": { "type": "string", "maxLength": 512 },
         "sslcommerzStoreId": { "type": "string", "maxLength": 160 },
+        "sslcommerzStorePassword": { "type": "string", "maxLength": 256 },
+        "banglaQrMerchantId": { "type": "string", "maxLength": 160 },
+        "banglaQrTerminalId": { "type": "string", "maxLength": 64 },
+        "banglaQrApiKey": { "type": "string", "maxLength": 256 },
+        "banglaQrApiSecret": { "type": "string", "maxLength": 256 },
+        "customGatewaySecretsJson": { "type": "string", "maxLength": 4000 },
         "smsApiKey": { "type": "string", "maxLength": 256 },
         "smsSenderId": { "type": "string", "maxLength": 64 },
         "metaCapiAccessToken": { "type": "string", "maxLength": 512 },
         "metaTestEventCode": { "type": "string", "maxLength": 64 },
         "tiktokAccessToken": { "type": "string", "maxLength": 512 },
+        "tiktokTestEventCode": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["tenantId", "ownerUid", "ownerEmail", "updatedAt"]
@@ -373,7 +392,7 @@
     },
     "PixelIsolateEvent": {
       "title": "Meta Pixel Isolate Outbox Event",
-      "description": "Holds Purchase CAPI events until order reaches Delivered status, preventing junk traffic optimization.",
+      "description": "Holds Purchase CAPI events until order reaches configured business milestone (Order Confirmed or Delivered), preventing junk traffic optimization.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -384,12 +403,30 @@
         "orderNumber": { "type": "string", "maxLength": 40 },
         "pixelId": { "type": "string", "maxLength": 64 },
         "eventName": { "type": "string", "enum": ["Purchase"] },
+        "eventId": { "type": "string", "maxLength": 160 },
         "eventValue": { "type": "number" },
         "currency": { "type": "string", "maxLength": 8 },
-        "status": { "type": "string", "enum": ["HELD", "PENDING_SEND", "SENT", "FAILED"] },
-        "fbp": { "type": "string", "maxLength": 160 },
-        "fbc": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["held", "queued", "sending", "sent", "retryable_failed", "permanent_failed", "suppressed", "HELD", "PENDING_SEND", "SENT", "FAILED"] },
+        "isolationEnabled": { "type": "boolean" },
+        "delayCapiUntil": { "type": "string", "enum": ["order_confirm", "delivery_confirm"] },
+        "customerName": { "type": "string", "maxLength": 128 },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "fbp": { "type": "string", "maxLength": 200 },
+        "fbc": { "type": "string", "maxLength": 200 },
+        "clientIp": { "type": "string", "maxLength": 64 },
+        "clientUserAgent": { "type": "string", "maxLength": 400 },
+        "eventSourceUrl": { "type": "string", "maxLength": 500 },
+        "eventTime": { "type": "string", "maxLength": 40 },
+        "confirmedAt": { "type": "string", "maxLength": 40 },
+        "sentAt": { "type": "string", "maxLength": 40 },
+        "nextRetryAt": { "type": "string", "maxLength": 40 },
+        "retryCount": { "type": "number" },
+        "lastError": { "type": "string", "maxLength": 300 },
         "lastResponse": { "type": "string", "maxLength": 300 },
+        "fbtraceId": { "type": "string", "maxLength": 128 },
+        "lastHttpStatus": { "type": "number" },
+        "dispatchAttempts": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -621,13 +658,69 @@
         "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "staffUids": { "type": "array" },
-        "type": { "type": "string", "enum": ["NEW_ORDER", "LOW_STOCK", "BILLING_APPROVED", "PIXEL_SENT", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["NEW_ORDER", "LOW_STOCK", "BILLING_APPROVED", "PIXEL_SENT", "FRAUD_ALERT", "INCOMPLETE_LEAD", "PLATFORM_BROADCAST", "SYSTEM"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 120 },
         "body": { "type": "string", "maxLength": 300 },
         "isRead": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "tenantId", "ownerUid", "type", "title", "body", "isRead", "createdAt"]
+    },
+    "CustomerBroadcast": {
+      "title": "Storefront Customer Push Broadcast",
+      "description": "Public store announcement & promotional notification card shown to storefront shoppers (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "badgeText": { "type": "string", "maxLength": 32 },
+        "actionUrl": { "type": "string", "maxLength": 300 },
+        "actionLabel": { "type": "string", "maxLength": 48 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "title", "body", "active", "createdAt", "updatedAt"]
+    },
+    "PlatformBroadcastLog": {
+      "title": "Super Admin Broadcast Log",
+      "description": "Audit log of platform-wide or targeted push notifications dispatched by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "targetType": { "type": "string", "enum": ["ALL", "PACKAGE", "STORE"] },
+        "targetPackageId": { "type": "string", "maxLength": 64 },
+        "targetTenantId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 120 },
+        "recipientsCount": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "targetType", "recipientsCount", "createdByUid", "createdAt"]
+    },
+    "SuperAdminNotification": {
+      "title": "Super Admin Platform Notification",
+      "description": "Real-time incoming platform alerts for Super Admin (new store signups, billing queue submissions, support tickets, fraud events, and domain updates).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["NEW_STORE", "BILLING_REQUEST", "SUPPORT_TICKET", "FRAUD_EVENT", "DOMAIN_UPDATE", "SYSTEM"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "tenantName": { "type": "string", "maxLength": 80 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "targetTab": { "type": "string", "enum": ["overview", "tenants", "billing", "fraud_hub", "notifications_hub", "support"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "body", "targetTab", "isRead", "createdAt"]
     },
     "SubscriptionRequest": {
       "title": "Billing & Feature Unlock Request",
@@ -788,6 +881,27 @@
       },
       "required": ["id", "version", "releaseDate", "title", "highlights", "category", "active", "updatedAt"]
     },
+    "VisitorCampaign": {
+      "title": "Storefront Visitor Campaign",
+      "description": "Smart popup dialog or corner toast campaign with targeting, coupon code, CTA button, and impression/click analytics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "scheduled", "expired"] },
+        "format": { "type": "string", "enum": ["centred_dialog", "corner_toast"] },
+        "content": { "type": "object" },
+        "targeting": { "type": "object" },
+        "shownCount": { "type": "number" },
+        "clickedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenantId", "ownerUid", "name", "status", "format", "content", "targeting", "shownCount", "clickedCount", "createdAt", "updatedAt"]
+    },
     "ConnectionCheck": {
       "title": "Firestore Startup Connection Check",
       "description": "Used by testConnection() on startup.",
@@ -918,6 +1032,22 @@
     "/tenants/{tenantId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/TenantNotification" },
       "description": "Store admin notification inbox."
+    },
+    "/tenants/{tenantId}/customerBroadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/CustomerBroadcast" },
+      "description": "Storefront customer push broadcasts and offer notifications."
+    },
+    "/tenants/{tenantId}/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/VisitorCampaign" },
+      "description": "Storefront visitor popup and corner toast campaigns with targeting and CTR analytics."
+    },
+    "/platformBroadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/PlatformBroadcastLog" },
+      "description": "Super Admin custom push broadcast dispatch logs."
+    },
+    "/superAdminNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/SuperAdminNotification" },
+      "description": "Incoming Super Admin notification inbox for store registrations, billing requests, tickets, and fraud events."
     },
     "/tutorials/{tutorialId}": {
       "schema": { "$ref": "#/entities/PlatformTutorial" },

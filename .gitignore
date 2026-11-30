@@ -49,3 +49,7 @@ Thumbs.db
 # Cloned reference docs & screenshots
 /reference
 
+# Runtime fraud DB & local encryption key
+/.data/
+
+

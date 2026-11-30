@@ -61,39 +61,39 @@ import {
         <!-- LEFT COLUMN -->
         <div class="xl:col-span-8 space-y-5">
           <!-- 5 Provider KPI Cards -->
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3.5 flex items-center gap-3">
-              <mat-icon class="!text-[20px] !w-5 !h-5 text-[#032679] dark:text-blue-300 shrink-0">layers</mat-icon>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3">
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-3.5 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[19px] sm:!text-[20px] !w-5 !h-5 text-[#032679] dark:text-blue-300 shrink-0">layers</mat-icon>
               <div>
-                <p class="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().total }}</p>
+                <p class="font-mono text-base sm:text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().total }}</p>
                 <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Total Providers</p>
               </div>
             </div>
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3.5 flex items-center gap-3">
-              <mat-icon class="!text-[20px] !w-5 !h-5 text-emerald-600 dark:text-emerald-400 shrink-0">check_circle_outline</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-3.5 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[19px] sm:!text-[20px] !w-5 !h-5 text-emerald-600 dark:text-emerald-400 shrink-0">check_circle_outline</mat-icon>
               <div>
-                <p class="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().configured }}</p>
+                <p class="font-mono text-base sm:text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().configured }}</p>
                 <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Configured</p>
               </div>
             </div>
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3.5 flex items-center gap-3">
-              <mat-icon class="!text-[20px] !w-5 !h-5 text-amber-500 shrink-0">pause_circle_outline</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-3.5 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[19px] sm:!text-[20px] !w-5 !h-5 text-amber-500 shrink-0">pause_circle_outline</mat-icon>
               <div>
-                <p class="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().paused }}</p>
+                <p class="font-mono text-base sm:text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().paused }}</p>
                 <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Paused</p>
               </div>
             </div>
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3.5 flex items-center gap-3">
-              <mat-icon class="!text-[20px] !w-5 !h-5 text-red-500 shrink-0">gpp_bad</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-3.5 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[19px] sm:!text-[20px] !w-5 !h-5 text-red-500 shrink-0">gpp_bad</mat-icon>
               <div>
-                <p class="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().unavailable }}</p>
+                <p class="font-mono text-base sm:text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().unavailable }}</p>
                 <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Unavailable</p>
               </div>
             </div>
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3.5 flex items-center gap-3">
-              <mat-icon class="!text-[20px] !w-5 !h-5 text-[#032679] dark:text-blue-300 shrink-0">autorenew</mat-icon>
+            <div class="col-span-2 sm:col-span-1 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-3.5 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[19px] sm:!text-[20px] !w-5 !h-5 text-[#032679] dark:text-blue-300 shrink-0">autorenew</mat-icon>
               <div>
-                <p class="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().needsSetup }}</p>
+                <p class="font-mono text-base sm:text-lg font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ providerStats().needsSetup }}</p>
                 <p class="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-neutral-400">Auto Standby</p>
               </div>
             </div>
@@ -114,7 +114,7 @@ import {
                 </div>
               </div>
 
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   (click)="runGlobalTest()"
@@ -130,49 +130,68 @@ import {
                 >
                   <app-btn-bubbles />
                   <span class="btn-content">
-                    <mat-icon class="!text-[16px] !w-4 !h-4">add</mat-icon>
-                    <span>{{ i18n.bi('Add Provider', 'প্রোভাইডার যোগ করুন') }}</span>
+                    <mat-icon class="!text-[16px] !w-4 !h-4">vpn_key</mat-icon>
+                    <span>{{ i18n.bi('Own Steadfast Token (Optional)', 'নিজস্ব Steadfast টোকেন') }}</span>
                   </span>
                 </button>
               </div>
             </div>
 
-            <!-- Add Provider Form -->
+            <!-- Optional Store-Owned Steadfast Packzy BYOK Form -->
             @if (showAddProvider()) {
               <form
                 [formGroup]="addProviderForm"
                 (ngSubmit)="submitAddProvider()"
                 class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 p-4 bg-slate-50/90 dark:bg-white/[0.03] border-b border-slate-200/80 dark:border-white/10"
               >
+                <div class="lg:col-span-2 flex items-center gap-2 rounded-lg border border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-white/[0.04] px-3 py-2 text-[11px] font-semibold text-slate-700 dark:text-neutral-200">
+                  <mat-icon class="!text-[16px] !w-4 !h-4 text-[#032679] dark:text-orange-400">local_shipping</mat-icon>
+                  <span>Steadfast Packzy (Isolated to your store)</span>
+                </div>
                 <input
-                  formControlName="name"
-                  placeholder="Provider Name (e.g. Steadfast API)"
-                  class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3 py-2 text-xs text-slate-900 dark:text-white"
+                  type="password"
+                  formControlName="keyValue"
+                  placeholder="Paste your Steadfast Packzy API token"
+                  class="lg:col-span-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3 py-2 font-mono text-xs text-slate-900 dark:text-white"
                 />
-                <select
-                  formControlName="category"
-                  class="rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111722] px-2.5 py-2 text-xs text-slate-900 dark:text-white"
-                >
-                  <option value="Courier">Courier</option>
-                  <option value="IP / Network">IP / Network</option>
-                  <option value="Device">Device</option>
-                  <option value="Email">Email</option>
-                  <option value="Identity">Identity</option>
-                  <option value="Network">Network</option>
-                </select>
-                <input
-                  formControlName="purpose"
-                  placeholder="Purpose / signal coverage"
-                  class="lg:col-span-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3 py-2 text-xs text-slate-900 dark:text-white"
-                />
-                <button
-                  type="submit"
-                  [disabled]="addProviderForm.invalid"
-                  class="rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-45"
-                >
-                  Save Provider
-                </button>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min="10"
+                    max="10000"
+                    formControlName="dailyLimit"
+                    class="w-20 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] px-2.5 py-2 font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    [disabled]="addProviderForm.invalid || savingKey()"
+                    class="flex-1 rounded-lg bg-[#032679] dark:bg-orange-500 px-3 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                  >
+                    {{ savingKey() ? 'Saving...' : 'Save Key' }}
+                  </button>
+                </div>
               </form>
+            }
+
+            @if (shield.tenantOwnKeys().length > 0) {
+              <div class="flex flex-wrap items-center gap-2 px-5 py-3 bg-emerald-50/50 dark:bg-emerald-500/5 border-b border-slate-200/70 dark:border-white/10">
+                <span class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  Store Own Token(s):
+                </span>
+                @for (tk of shield.tenantOwnKeys(); track tk.id) {
+                  <span class="inline-flex items-center gap-2 rounded-lg border border-emerald-200 dark:border-emerald-500/25 bg-white dark:bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-slate-800 dark:text-neutral-200">
+                    <span>{{ tk.courierName }} · {{ tk.maskedKeyPreview }} ({{ tk.usedToday }}/{{ tk.dailyLimit }})</span>
+                    <button
+                      type="button"
+                      (click)="revokeOwnKey(tk.id)"
+                      aria-label="Revoke store key"
+                      class="text-rose-500 hover:text-rose-700"
+                    >
+                      <mat-icon class="!text-[14px] !w-3.5 !h-3.5">close</mat-icon>
+                    </button>
+                  </span>
+                }
+              </div>
             }
 
             <div class="overflow-x-auto">
@@ -436,7 +455,7 @@ import {
                       <span class="block text-[10px] font-medium text-slate-500 dark:text-neutral-400 mb-0.5">Cooldown (sec)</span>
                       <input
                         type="number"
-                        min="15"
+                        min="30"
                         max="600"
                         [value]="ch.cooldownSeconds"
                         (change)="onEditChannelNum(ch.channel, 'cooldownSeconds', $any($event.target).value)"
@@ -500,6 +519,7 @@ export class FraudShieldProvidersTab {
   private readonly fb = inject(FormBuilder);
 
   readonly showAddProvider = signal(false);
+  readonly savingKey = signal(false);
   readonly allStatusesLabel = ALL_VERIFICATION_STATUSES.join(', ') + '.';
 
   readonly providerStats = computed(() => {
@@ -516,9 +536,8 @@ export class FraudShieldProvidersTab {
   });
 
   readonly addProviderForm = this.fb.nonNullable.group({
-    name: ['', [Validators.required, Validators.minLength(2)]],
-    category: ['Courier' as ProviderCategory],
-    purpose: ['', [Validators.required]],
+    keyValue: ['', [Validators.required, Validators.minLength(6)]],
+    dailyLimit: [250, [Validators.required, Validators.min(10), Validators.max(10000)]],
   });
 
   readonly policyForm = this.fb.nonNullable.group({
@@ -617,19 +636,29 @@ export class FraudShieldProvidersTab {
     }
   }
 
-  submitAddProvider(): void {
-    if (this.addProviderForm.invalid) return;
-    const v = this.addProviderForm.getRawValue();
-    this.shield.addProvider({
-      name: v.name.trim(),
-      category: v.category,
-      purpose: v.purpose.trim(),
-      status: 'Needs configuration',
-      maskedEndpoint: 'Not configured',
-    });
-    this.addProviderForm.reset({ name: '', category: 'Courier', purpose: '' });
-    this.showAddProvider.set(false);
-    this.toast.show('Provider added', `${v.name.trim()} added (Needs configuration).`, 'success');
+  async submitAddProvider(): Promise<void> {
+    if (this.addProviderForm.invalid || this.savingKey()) return;
+    this.savingKey.set(true);
+    try {
+      const v = this.addProviderForm.getRawValue();
+      const res = await this.shield.addTenantOwnCourierKey(v.keyValue, Number(v.dailyLimit));
+      if (!res.ok) {
+        this.toast.show('Token Error', res.error || 'Could not save courier token.', 'danger');
+        return;
+      }
+      this.addProviderForm.reset({ keyValue: '', dailyLimit: 250 });
+      this.showAddProvider.set(false);
+      this.toast.show('Steadfast Token Connected', 'Isolated to your store workspace.', 'success');
+    } finally {
+      this.savingKey.set(false);
+    }
+  }
+
+  async revokeOwnKey(keyId: string): Promise<void> {
+    const res = await this.shield.revokeTenantOwnCourierKey(keyId);
+    if (res.ok) {
+      this.toast.show('Token revoked', 'Removed from your store.', 'warning');
+    }
   }
 
   onToggleChannel(ch: VerificationChannelConfig): void {

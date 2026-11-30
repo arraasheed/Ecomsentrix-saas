@@ -9,9 +9,22 @@ import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeE
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { computeFraudTokenHash } from './app/core/models/saas.models';
-import { runFraudCheckEngine } from './server/fraud/fraud-engine';
-import { createFraudApiRouter, extractClientIpHash, type ResolvedFraudActor } from './server/fraud/routes';
+import { registerFraudBlockListener, runFraudCheckEngine } from './server/fraud/fraud-engine';
+import {
+  createFraudApiRouter,
+  extractClientIpHash,
+  extractRawClientIp,
+  type ResolvedFraudActor,
+} from './server/fraud/routes';
+import { sendTenantTelegramAlert } from './server/fraud/telegram';
 import { getPublicTenantChannelsAndPolicy, verifyProofToken } from './server/fraud/verification-channels';
+import {
+  dispatchPixelEventById,
+  handleOrderLifecycleMilestone,
+  recordOrderPixelEvent,
+  upsertTenantPixelSettings,
+} from './server/pixel/engine';
+import { createPixelApiRouter } from './server/pixel/routes';
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
@@ -179,71 +192,8 @@ app.post('/api/v1/storefront/fraud-check', async (req, res) => {
 });
 
 /**
- * Meta Pixel Isolate Conversions API (CAPI) Outbound Proxy
- * Dispatches verified Delivered Purchase events strictly server-to-server to Meta Graph API.
+ * Legacy Pixel Isolate endpoint replaced by authenticated server-vaulted createPixelApiRouter below.
  */
-app.post('/api/v1/pixel/dispatch', async (req, res) => {
-  const pixelId = typeof req.body?.pixelId === 'string' ? req.body.pixelId.trim() : '';
-  const accessToken =
-    typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
-  const eventId = typeof req.body?.eventId === 'string' ? req.body.eventId : '';
-  const orderNumber = typeof req.body?.orderNumber === 'string' ? req.body.orderNumber : '';
-  const value = Number(req.body?.value ?? 0);
-  const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'BDT';
-  const fbp = typeof req.body?.fbp === 'string' ? req.body.fbp : undefined;
-  const fbc = typeof req.body?.fbc === 'string' ? req.body.fbc : undefined;
-  const testEventCode =
-    typeof req.body?.testEventCode === 'string' ? req.body.testEventCode.trim() : undefined;
-
-  if (!pixelId || !accessToken) {
-    res.status(422).json({
-      dispatched: false,
-      reason: 'Pixel ID and Meta CAPI Access Token are required in Store Secrets to dispatch live events.',
-    });
-    return;
-  }
-
-  const payload: Record<string, unknown> = {
-    data: [
-      {
-        event_name: 'Purchase',
-        event_time: Math.floor(Date.now() / 1000),
-        event_id: eventId || orderNumber,
-        action_source: 'website',
-        user_data: {
-          ...(fbp ? { fbp } : {}),
-          ...(fbc ? { fbc } : {}),
-        },
-        custom_data: {
-          currency,
-          value,
-          order_id: orderNumber,
-        },
-      },
-    ],
-    ...(testEventCode ? { test_event_code: testEventCode } : {}),
-  };
-
-  try {
-    const graphUrl = `https://graph.facebook.com/v20.0/${encodeURIComponent(pixelId)}/events?access_token=${encodeURIComponent(accessToken)}`;
-    const graphRes = await fetch(graphUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const bodyText = await graphRes.text();
-    res.status(graphRes.ok ? 200 : 502).json({
-      dispatched: graphRes.ok,
-      statusCode: graphRes.status,
-      metaResponse: bodyText.slice(0, 280),
-    });
-  } catch (error) {
-    res.status(502).json({
-      dispatched: false,
-      reason: error instanceof Error ? error.message : 'Meta Graph API unreachable',
-    });
-  }
-});
 
 function csvEscape(val: string | number | undefined): string {
   const s = String(val ?? '');
@@ -369,6 +319,57 @@ app.get('/api/v1/catalog/:slug/feed.csv', async (req, res) => {
   }
 });
 
+/**
+ * Dynamic Storefront XML Sitemap & Robots.txt per Store Slug
+ */
+app.get('/api/v1/seo/:slug/sitemap.xml', (req, res) => {
+  const slug = String(req.params.slug || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!slug) {
+    res.status(400).send('Invalid store slug');
+    return;
+  }
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const paths = [
+    `/store/${slug}`,
+    `/store/${slug}/about`,
+    `/store/${slug}/return-policy`,
+    `/store/${slug}/terms`,
+    `/store/${slug}/privacy-policy`,
+    `/store/${slug}/blog`,
+  ];
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...paths.map(
+      (p, idx) =>
+        `  <url><loc>${origin}${p}</loc><lastmod>${today}</lastmod><changefreq>${idx === 0 ? 'daily' : 'weekly'}</changefreq><priority>${idx === 0 ? '1.0' : '0.7'}</priority></url>`,
+    ),
+    '</urlset>',
+  ].join('\n');
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.send(xml);
+});
+
+app.get('/api/v1/seo/:slug/robots.txt', (req, res) => {
+  const slug = String(req.params.slug || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!slug) {
+    res.status(400).send('Invalid store slug');
+    return;
+  }
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const txt = [
+    'User-agent: *',
+    `Allow: /store/${slug}`,
+    'Disallow: /admin/',
+    'Disallow: /super-admin/',
+    `Sitemap: ${origin}/api/v1/seo/${slug}/sitemap.xml`,
+    '',
+  ].join('\n');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.send(txt);
+});
+
 // =============================================================================
 // MERCHANT EMAIL/PASSWORD AUTH & EMAIL OTP VERIFICATION API
 // =============================================================================
@@ -400,6 +401,8 @@ interface ServerMerchantCatalog {
   reviews: Record<string, unknown>[];
   offers: Record<string, unknown>[];
   blogs: Record<string, unknown>[];
+  campaigns?: Record<string, unknown>[];
+  notifications?: Record<string, unknown>[];
 }
 
 interface ServerSessionRecord {
@@ -416,6 +419,8 @@ interface PersistedMerchantDatabase {
   stores: Record<string, unknown>[];
   catalogs: Record<string, ServerMerchantCatalog>;
   subscriptionRequests: Record<string, unknown>[];
+  supportTickets?: Record<string, unknown>[];
+  superAdminNotifications?: Record<string, unknown>[];
 }
 
 const SESSION_SIGNING_KEY = process.env['SESSION_SECRET']?.trim() || randomBytes(32).toString('hex');
@@ -536,6 +541,59 @@ const merchantStoresById = new Map<string, Record<string, unknown>>();
 const merchantStoresBySlug = new Map<string, Record<string, unknown>>();
 const merchantCatalogByTenantId = new Map<string, ServerMerchantCatalog>();
 let serverSubscriptionRequests: Record<string, unknown>[] = [];
+let serverSupportTickets: Record<string, unknown>[] = [];
+let serverSuperAdminNotifications: Record<string, unknown>[] = [];
+
+type ServerSuperAdminNotificationType =
+  | 'NEW_STORE'
+  | 'BILLING_REQUEST'
+  | 'SUPPORT_TICKET'
+  | 'FRAUD_EVENT'
+  | 'DOMAIN_UPDATE';
+type ServerSuperAdminTargetTab = 'tenants' | 'billing' | 'support' | 'fraud_hub';
+
+function appendServerSuperAdminNotification(params: {
+  type: ServerSuperAdminNotificationType;
+  title: string;
+  body: string;
+  tenantId: string;
+  tenantName: string;
+  actorUid: string;
+  targetTab: ServerSuperAdminTargetTab;
+}): Record<string, unknown> {
+  const nowIso = new Date().toISOString();
+  const id = `san_${Date.now()}_${randomBytes(3).toString('hex')}`;
+  const rec: Record<string, unknown> = {
+    id,
+    type: params.type,
+    title: params.title.trim().slice(0, 140),
+    body: params.body.trim().slice(0, 320),
+    tenantId: params.tenantId.trim().slice(0, 128),
+    tenantName: params.tenantName.trim().slice(0, 100),
+    actorUid: params.actorUid.trim().slice(0, 128),
+    targetTab: params.targetTab,
+    isRead: false,
+    storageSource: 'SERVER',
+    createdAt: nowIso,
+  };
+  serverSuperAdminNotifications = [rec, ...serverSuperAdminNotifications].slice(0, 200);
+  return rec;
+}
+
+registerFraudBlockListener((evt) => {
+  const store = merchantStoresById.get(evt.tenantId);
+  const tenantName = String(store?.['name'] || evt.tenantId);
+  appendServerSuperAdminNotification({
+    type: 'FRAUD_EVENT',
+    title: `Fraud Shield Blocked Order (${evt.maskedPhone})`,
+    body: `${tenantName}: Risk ${evt.riskScore}% (${evt.riskLevel}). ${evt.reasons.slice(0, 2).join('; ')}`,
+    tenantId: evt.tenantId,
+    tenantName,
+    actorUid: String(store?.['ownerUid'] || 'system_fraud_shield'),
+    targetTab: 'fraud_hub',
+  });
+  persistStoreToDisk();
+});
 
 function syncServerStoreRecord(updatedStore: Record<string, unknown>): void {
   const storeId = String(updatedStore['id'] || '');
@@ -618,6 +676,14 @@ function loadStoreFromDiskIfChanged(): void {
       ? parsed.subscriptionRequests.filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
       : [];
 
+    serverSupportTickets = Array.isArray(parsed.supportTickets)
+      ? parsed.supportTickets.filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+      : [];
+
+    serverSuperAdminNotifications = Array.isArray(parsed.superAdminNotifications)
+      ? parsed.superAdminNotifications.filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+      : [];
+
     lastLoadedMtimeMs = st.mtimeMs;
   } catch (err) {
     console.error('Failed to load persisted merchant store:', err);
@@ -643,6 +709,8 @@ function persistStoreToDisk(): void {
       stores: Array.from(merchantStoresById.values()),
       catalogs: Object.fromEntries(merchantCatalogByTenantId.entries()),
       subscriptionRequests: serverSubscriptionRequests,
+      supportTickets: serverSupportTickets,
+      superAdminNotifications: serverSuperAdminNotifications,
     };
     const tmpPath = `${MERCHANT_DATA_FILE}.${process.pid}.${Date.now()}.${randomBytes(3).toString('hex')}.tmp`;
     writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -861,6 +929,8 @@ function buildStarterServerCatalog(tenantId: string, ownerUid: string): ServerMe
     reviews: [],
     offers: [],
     blogs: [],
+    campaigns: [],
+    notifications: [],
   };
 }
 
@@ -1397,6 +1467,15 @@ app.post('/api/v1/merchant/stores', (req, res) => {
   if (!merchantCatalogByTenantId.has(storeId)) {
     merchantCatalogByTenantId.set(storeId, buildStarterServerCatalog(storeId, account.uid));
   }
+  appendServerSuperAdminNotification({
+    type: 'NEW_STORE',
+    title: `New Store Registered: ${sanitizedTenant['name']}`,
+    body: `/${cleanSlug} registered (${isPaidPending ? 'Paid Pending Review' : `${requestedTrialDays}-Day Free Trial`}) by ${account.email}.`,
+    tenantId: storeId,
+    tenantName: String(sanitizedTenant['name']),
+    actorUid: account.uid,
+    targetTab: 'tenants',
+  });
   persistStoreToDisk();
   res.status(201).json({ store: sanitizedTenant });
 });
@@ -1455,6 +1534,40 @@ app.patch('/api/v1/merchant/stores/:storeId', (req, res) => {
   };
 
   syncServerStoreRecord(updatedStore);
+  const pxCfg = updatedStore['pixelPublicConfig'] as Record<string, unknown> | undefined;
+  if (pxCfg && typeof pxCfg === 'object') {
+    upsertTenantPixelSettings({
+      tenantId: storeId,
+      ...(typeof pxCfg['pixelId'] === 'string' ? { pixelId: pxCfg['pixelId'] } : {}),
+      ...(typeof pxCfg['isolateModeEnabled'] === 'boolean'
+        ? { isolationEnabled: pxCfg['isolateModeEnabled'] }
+        : {}),
+      ...(pxCfg['delayCapiUntil'] === 'order_confirm' ||
+      pxCfg['delayCapiUntil'] === 'delivery_confirm'
+        ? { delayCapiUntil: pxCfg['delayCapiUntil'] }
+        : {}),
+    });
+  }
+  if (
+    typeof filteredPatch['customDomain'] === 'string' &&
+    filteredPatch['customDomain'].trim() !== String(existing['customDomain'] || '').trim()
+  ) {
+    const nextDomain = filteredPatch['customDomain'].trim();
+    const storeName = String(updatedStore['name'] || storeId);
+    appendServerSuperAdminNotification({
+      type: 'DOMAIN_UPDATE',
+      title: nextDomain
+        ? `Custom Domain Requested: ${nextDomain}`
+        : `Custom Domain Removed: ${storeName}`,
+      body: nextDomain
+        ? `${storeName} (/${updatedStore['slug']}) connected custom domain ${nextDomain} for DNS verification.`
+        : `${storeName} (/${updatedStore['slug']}) cleared its custom domain mapping.`,
+      tenantId: storeId,
+      tenantName: storeName,
+      actorUid: account.uid,
+      targetTab: 'tenants',
+    });
+  }
   persistStoreToDisk();
   res.json({ store: updatedStore });
 });
@@ -1534,8 +1647,78 @@ app.post('/api/v1/merchant/subscription-requests', (req, res) => {
     updatedAt: nowIso,
   };
   serverSubscriptionRequests.unshift(reqRecord);
+  appendServerSuperAdminNotification({
+    type: 'BILLING_REQUEST',
+    title: `Billing Request: ${reqRecord['tenantName']} (৳${amountBdt})`,
+    body: `${targetLabel || targetKey} via ${paymentMethod} · TrxID: ${trxId}`,
+    tenantId,
+    tenantName: String(store['name'] || tenantId),
+    actorUid: account.uid,
+    targetTab: 'billing',
+  });
   persistStoreToDisk();
   res.status(201).json({ request: reqRecord });
+});
+
+app.get('/api/v1/merchant/support-tickets', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const mine = serverSupportTickets.filter((t) => t['authorUid'] === account.uid);
+  res.json({ supportTickets: mine });
+});
+
+app.post('/api/v1/merchant/support-tickets', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const body = req.body as Record<string, unknown> | undefined;
+  const tenantId = typeof body?.['tenantId'] === 'string' ? body['tenantId'].trim().slice(0, 128) : '';
+  const store = merchantStoresById.get(tenantId);
+  if (!store || store['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const subject = typeof body?.['subject'] === 'string' ? body['subject'].trim().slice(0, 140) : '';
+  const message = typeof body?.['message'] === 'string' ? body['message'].trim().slice(0, 1500) : '';
+  const rawPriority = typeof body?.['priority'] === 'string' ? body['priority'].toUpperCase() : 'NORMAL';
+  const priority = rawPriority === 'LOW' || rawPriority === 'URGENT' ? rawPriority : 'NORMAL';
+  if (subject.length < 3 || message.length < 5) {
+    res.status(400).json({ error: 'Subject and detailed message are required.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const ticket: Record<string, unknown> = {
+    id: `tkt_${Date.now()}_${randomBytes(3).toString('hex')}`,
+    tenantId,
+    tenantName: String(store['name'] || tenantId),
+    authorUid: account.uid,
+    subject,
+    message,
+    priority,
+    status: 'OPEN',
+    adminReply: '',
+    storageSource: 'SERVER',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  serverSupportTickets.unshift(ticket);
+  appendServerSuperAdminNotification({
+    type: 'SUPPORT_TICKET',
+    title: `[${priority}] Support Ticket: ${subject}`,
+    body: `${ticket['tenantName']}: ${message.slice(0, 180)}`,
+    tenantId,
+    tenantName: String(ticket['tenantName']),
+    actorUid: account.uid,
+    targetTab: 'support',
+  });
+  persistStoreToDisk();
+  res.status(201).json({ ticket });
 });
 
 // =============================================================================
@@ -1556,7 +1739,108 @@ app.get('/api/v1/super-admin/tenants', async (req, res) => {
   res.json({
     stores,
     subscriptionRequests: serverSubscriptionRequests,
+    supportTickets: serverSupportTickets,
+    notifications: serverSuperAdminNotifications,
   });
+});
+
+app.get('/api/v1/super-admin/notifications', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ notifications: serverSuperAdminNotifications });
+});
+
+app.patch('/api/v1/super-admin/notifications/read-all', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  serverSuperAdminNotifications = serverSuperAdminNotifications.map((n) => ({ ...n, isRead: true }));
+  persistStoreToDisk();
+  res.json({ ok: true });
+});
+
+app.patch('/api/v1/super-admin/notifications/:notifId/read', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const notifId = String(req.params['notifId'] || '').trim();
+  serverSuperAdminNotifications = serverSuperAdminNotifications.map((n) =>
+    n['id'] === notifId ? { ...n, isRead: true } : n,
+  );
+  persistStoreToDisk();
+  res.json({ ok: true });
+});
+
+app.delete('/api/v1/super-admin/notifications/:notifId', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const notifId = String(req.params['notifId'] || '').trim();
+  serverSuperAdminNotifications = serverSuperAdminNotifications.filter((n) => n['id'] !== notifId);
+  persistStoreToDisk();
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/super-admin/notifications/bulk-action', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const action = req.body?.action === 'mark_read' ? 'mark_read' : req.body?.action === 'delete' ? 'delete' : null;
+  const ids = Array.isArray(req.body?.ids)
+    ? req.body.ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 500)
+    : [];
+  if (!action || ids.length === 0) {
+    res.status(400).json({ error: 'Valid action (mark_read | delete) and non-empty ids are required.' });
+    return;
+  }
+  const idSet = new Set(ids);
+  if (action === 'mark_read') {
+    serverSuperAdminNotifications = serverSuperAdminNotifications.map((n) =>
+      idSet.has(String(n['id'] || '')) ? { ...n, isRead: true } : n,
+    );
+  } else {
+    serverSuperAdminNotifications = serverSuperAdminNotifications.filter(
+      (n) => !idSet.has(String(n['id'] || '')),
+    );
+  }
+  persistStoreToDisk();
+  res.json({ ok: true, count: ids.length });
+});
+
+app.post('/api/v1/super-admin/support-tickets/:ticketId/resolve', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const ticketId = String(req.params['ticketId'] || '').trim();
+  const idx = serverSupportTickets.findIndex((t) => t['id'] === ticketId);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Support ticket not found.' });
+    return;
+  }
+  const adminReply = typeof req.body?.adminReply === 'string' ? req.body.adminReply.trim().slice(0, 1000) : '';
+  const updated: Record<string, unknown> = {
+    ...serverSupportTickets[idx],
+    status: 'RESOLVED',
+    adminReply,
+    updatedAt: new Date().toISOString(),
+  };
+  serverSupportTickets[idx] = updated;
+  persistStoreToDisk();
+  res.json({ ticket: updated });
 });
 
 app.patch('/api/v1/super-admin/tenants/:storeId', async (req, res) => {
@@ -1740,6 +2024,65 @@ app.post('/api/v1/super-admin/subscription-requests/:reqId/review', async (req, 
   res.json({ request: updatedReq, store: updatedStore });
 });
 
+app.post('/api/v1/super-admin/notifications/dispatch', async (req, res) => {
+  const admin = await verifySuperAdminFirebaseToken(req);
+  if (!admin) {
+    res.status(403).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  const storeIds = Array.isArray(req.body?.storeIds)
+    ? req.body.storeIds
+        .filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+        .slice(0, 500)
+    : [];
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : '';
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 300) : '';
+  if (!title || !body || storeIds.length === 0) {
+    res.status(400).json({ error: 'Valid storeIds, title, and body are required.' });
+    return;
+  }
+
+  const nowStamp = Date.now();
+  const nowIso = new Date(nowStamp).toISOString();
+  let dispatched = 0;
+  for (let i = 0; i < storeIds.length; i++) {
+    const storeId = storeIds[i].trim();
+    const store = merchantStoresById.get(storeId);
+    if (!store) continue;
+    const orderSettings = (store['orderSettings'] ?? {}) as Record<string, unknown>;
+    const prefs = (orderSettings['notificationPrefs'] ?? {}) as Record<string, unknown>;
+    if (prefs['notifyOnPlatformBroadcast'] === false) continue;
+
+    let catalog = merchantCatalogByTenantId.get(storeId);
+    if (!catalog) {
+      catalog = buildStarterServerCatalog(storeId, String(store['ownerUid'] || ''));
+      merchantCatalogByTenantId.set(storeId, catalog);
+    }
+    if (!Array.isArray(catalog.notifications)) catalog.notifications = [];
+    const ownerUid = String(store['ownerUid'] || '');
+    const nid = `pb_${nowStamp}_${i}`.replace(/[^a-zA-Z0-9_-]/g, '');
+    catalog.notifications = [
+      {
+        id: nid,
+        tenantId: storeId,
+        ownerUid,
+        staffUids: [ownerUid],
+        type: 'PLATFORM_BROADCAST',
+        title,
+        body,
+        isRead: false,
+        createdAt: nowIso,
+      },
+      ...catalog.notifications,
+    ].slice(0, 200);
+    dispatched++;
+  }
+  if (dispatched > 0) {
+    persistStoreToDisk();
+  }
+  res.json({ dispatched });
+});
+
 app.get('/api/v1/merchant/stores/:storeId/catalog', (req, res) => {
   const account = verifyBearerRequest(req);
   if (!account) {
@@ -1766,7 +2109,107 @@ app.get('/api/v1/merchant/stores/:storeId/catalog', (req, res) => {
     products: catalog.products,
     orders: catalog.orders,
     reviews: catalog.reviews,
+    notifications: catalog.notifications ?? [],
   });
+});
+
+app.patch('/api/v1/merchant/stores/:storeId/notifications/read-all', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (catalog && Array.isArray(catalog.notifications)) {
+    catalog.notifications = catalog.notifications.map((n) => ({ ...n, isRead: true }));
+    persistStoreToDisk();
+  }
+  res.json({ ok: true });
+});
+
+app.patch('/api/v1/merchant/stores/:storeId/notifications/:notifId/read', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const notifId = String(req.params['notifId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (catalog && Array.isArray(catalog.notifications)) {
+    catalog.notifications = catalog.notifications.map((n) =>
+      n['id'] === notifId ? { ...n, isRead: true } : n,
+    );
+    persistStoreToDisk();
+  }
+  res.json({ ok: true });
+});
+
+app.delete('/api/v1/merchant/stores/:storeId/notifications/:notifId', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const notifId = String(req.params['notifId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (catalog && Array.isArray(catalog.notifications)) {
+    catalog.notifications = catalog.notifications.filter((n) => n['id'] !== notifId);
+    persistStoreToDisk();
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/merchant/stores/:storeId/notifications/bulk-action', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const action = req.body?.action === 'mark_read' ? 'mark_read' : req.body?.action === 'delete' ? 'delete' : null;
+  const ids = Array.isArray(req.body?.ids)
+    ? req.body.ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 500)
+    : [];
+  if (!action || ids.length === 0) {
+    res.status(400).json({ error: 'Valid action (mark_read | delete) and non-empty ids are required.' });
+    return;
+  }
+  const idSet = new Set(ids);
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (catalog && Array.isArray(catalog.notifications)) {
+    if (action === 'mark_read') {
+      catalog.notifications = catalog.notifications.map((n) =>
+        idSet.has(String(n['id'] || '')) ? { ...n, isRead: true } : n,
+      );
+    } else {
+      catalog.notifications = catalog.notifications.filter((n) => !idSet.has(String(n['id'] || '')));
+    }
+    persistStoreToDisk();
+  }
+  res.json({ ok: true, count: ids.length });
 });
 
 app.post('/api/v1/merchant/stores/:storeId/products', (req, res) => {
@@ -1897,7 +2340,7 @@ app.post('/api/v1/merchant/stores/:storeId/categories', (req, res) => {
   res.json({ category: sanitizedCat, categories: catalog.categories });
 });
 
-app.patch('/api/v1/merchant/stores/:storeId/orders/:orderId', (req, res) => {
+app.patch('/api/v1/merchant/stores/:storeId/orders/:orderId', async (req, res) => {
   const account = verifyBearerRequest(req);
   if (!account || !account.emailVerified) {
     res.status(401).json({ error: 'Authentication required.' });
@@ -1946,7 +2389,37 @@ app.patch('/api/v1/merchant/stores/:storeId/orders/:orderId', (req, res) => {
   };
   catalog.orders[idx] = updatedOrder;
   persistStoreToDisk();
-  res.json({ order: updatedOrder });
+
+  let pixelOutcome: unknown = null;
+  if (nextStatus) {
+    pixelOutcome = await handleOrderLifecycleMilestone({
+      tenantId: storeId,
+      orderId,
+      orderStatus: nextStatus,
+      seedOrder: {
+        orderId,
+        orderNumber: String(updatedOrder['orderNumber'] || orderId),
+        value: Number(updatedOrder['grandTotal'] ?? 0),
+        currency: 'BDT',
+        customerPhone:
+          typeof updatedOrder['customerPhone'] === 'string'
+            ? updatedOrder['customerPhone']
+            : undefined,
+        customerName:
+          typeof updatedOrder['customerName'] === 'string'
+            ? updatedOrder['customerName']
+            : undefined,
+        fbp: typeof updatedOrder['fbp'] === 'string' ? updatedOrder['fbp'] : undefined,
+        fbc: typeof updatedOrder['fbc'] === 'string' ? updatedOrder['fbc'] : undefined,
+        eventTime:
+          typeof updatedOrder['createdAt'] === 'string'
+            ? updatedOrder['createdAt']
+            : undefined,
+      },
+    }).catch(() => null);
+  }
+
+  res.json({ order: updatedOrder, ...(pixelOutcome ? { pixelOutcome } : {}) });
 });
 
 app.get('/api/v1/storefront/stores/:slug', (req, res) => {
@@ -1965,7 +2438,206 @@ app.get('/api/v1/storefront/stores/:slug', (req, res) => {
     offers: catalog.offers.filter((o) => o['active'] !== false),
     reviews: catalog.reviews.filter((r) => r['status'] === 'APPROVED'),
     blogs: catalog.blogs.filter((b) => b['status'] === 'PUBLISHED'),
+    campaigns: (catalog.campaigns ?? []).filter(
+      (c) => c['status'] === 'active' || c['status'] === 'scheduled',
+    ),
   });
+});
+
+app.get('/api/v1/merchant/stores/:storeId/campaigns', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const catalog = merchantCatalogByTenantId.get(storeId) ?? buildStarterServerCatalog(storeId, account.uid);
+  res.json({ campaigns: catalog.campaigns ?? [] });
+});
+
+app.post('/api/v1/merchant/stores/:storeId/campaigns', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const raw = req.body?.campaign;
+  if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string') {
+    res.status(400).json({ error: 'Invalid campaign payload.' });
+    return;
+  }
+  let catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog) {
+    catalog = buildStarterServerCatalog(storeId, account.uid);
+    merchantCatalogByTenantId.set(storeId, catalog);
+  }
+  if (!Array.isArray(catalog.campaigns)) catalog.campaigns = [];
+
+  const nowIso = new Date().toISOString();
+  const safeId =
+    typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{3,100}$/.test(raw.id)
+      ? raw.id
+      : `cmp_${Date.now().toString(36)}`;
+  const prev = catalog.campaigns.find((c) => c['id'] === safeId);
+  const allowedStatuses = new Set(['draft', 'active', 'paused', 'scheduled', 'expired']);
+  const status = typeof raw.status === 'string' && allowedStatuses.has(raw.status) ? raw.status : 'draft';
+  const format = raw.format === 'centred_dialog' ? 'centred_dialog' : 'corner_toast';
+  const rawContent = (raw.content ?? {}) as Record<string, unknown>;
+  const rawTarget = (raw.targeting ?? {}) as Record<string, unknown>;
+  const safeButtonTarget =
+    typeof rawContent['buttonTarget'] === 'string' && !/^(javascript|vbscript|data):/i.test(rawContent['buttonTarget'].trim())
+      ? rawContent['buttonTarget'].trim().slice(0, 240)
+      : 'home';
+
+  const sanitized: Record<string, unknown> = {
+    id: safeId,
+    tenantId: storeId,
+    ownerUid: account.uid,
+    staffUids: [account.uid],
+    name: raw.name.trim().slice(0, 120) || 'Untitled campaign',
+    status,
+    format,
+    content: {
+      bannerShape: ['16:9', '2:1', '3:2', '4:3', '1:1', '4:5'].includes(String(rawContent['bannerShape']))
+        ? rawContent['bannerShape']
+        : '3:2',
+      ...(typeof rawContent['imageUrl'] === 'string' && rawContent['imageUrl'].trim()
+        ? { imageUrl: sanitizeSafeAssetUrl(rawContent['imageUrl']) }
+        : {}),
+      headline: String(rawContent['headline'] ?? '').slice(0, 80),
+      headlineAlign: ['left', 'center', 'right'].includes(String(rawContent['headlineAlign']))
+        ? rawContent['headlineAlign']
+        : 'left',
+      message: String(rawContent['message'] ?? '').slice(0, 200),
+      messageAlign: ['left', 'center', 'right'].includes(String(rawContent['messageAlign']))
+        ? rawContent['messageAlign']
+        : 'left',
+      textAlign: ['left', 'center', 'right'].includes(String(rawContent['textAlign']))
+        ? rawContent['textAlign']
+        : 'left',
+      widthPx: Math.min(720, Math.max(240, Number(rawContent['widthPx']) || (format === 'centred_dialog' ? 440 : 360))),
+      showCoupon: Boolean(rawContent['showCoupon']),
+      ...(typeof rawContent['couponCode'] === 'string' && rawContent['couponCode'].trim()
+        ? { couponCode: rawContent['couponCode'].trim().toUpperCase().slice(0, 32) }
+        : {}),
+      couponAlign: ['left', 'center', 'right'].includes(String(rawContent['couponAlign']))
+        ? rawContent['couponAlign']
+        : 'left',
+      showButton: Boolean(rawContent['showButton']),
+      ...(typeof rawContent['buttonText'] === 'string' && rawContent['buttonText'].trim()
+        ? { buttonText: rawContent['buttonText'].trim().slice(0, 48) }
+        : {}),
+      buttonTarget: safeButtonTarget,
+      ...(typeof rawContent['buttonColor'] === 'string' && rawContent['buttonColor'].trim()
+        ? { buttonColor: rawContent['buttonColor'].trim().slice(0, 24) }
+        : {}),
+      buttonStyle: ['solid', 'outline', 'text'].includes(String(rawContent['buttonStyle']))
+        ? rawContent['buttonStyle']
+        : 'solid',
+      buttonAlign: ['left', 'center', 'right'].includes(String(rawContent['buttonAlign']))
+        ? rawContent['buttonAlign']
+        : 'left',
+    },
+    targeting: {
+      showTrigger: ['after_seconds', 'immediately', 'exit_intent', 'scroll'].includes(String(rawTarget['showTrigger']))
+        ? rawTarget['showTrigger']
+        : 'after_seconds',
+      waitSeconds: Math.min(300, Math.max(0, Number(rawTarget['waitSeconds'] ?? 2))),
+      wherePages: ['all', 'home', 'products', 'custom'].includes(String(rawTarget['wherePages']))
+        ? rawTarget['wherePages']
+        : 'all',
+      ...(typeof rawTarget['customPagePattern'] === 'string' && rawTarget['customPagePattern'].trim()
+        ? { customPagePattern: rawTarget['customPagePattern'].trim().slice(0, 120) }
+        : {}),
+      whoAudience: ['everyone', 'new_visitors', 'returning', 'logged_in'].includes(String(rawTarget['whoAudience']))
+        ? rawTarget['whoAudience']
+        : 'everyone',
+      showAgain: ['once_ever', 'once_per_session', 'once_per_day', 'every_visit'].includes(String(rawTarget['showAgain']))
+        ? rawTarget['showAgain']
+        : 'once_ever',
+      stayAwayAfterCloseDays: Math.min(365, Math.max(0, Number(rawTarget['stayAwayAfterCloseDays'] ?? 0))),
+      ...(typeof rawTarget['startsAt'] === 'string' && rawTarget['startsAt'].trim()
+        ? { startsAt: rawTarget['startsAt'].trim().slice(0, 40) }
+        : {}),
+      ...(typeof rawTarget['endsAt'] === 'string' && rawTarget['endsAt'].trim()
+        ? { endsAt: rawTarget['endsAt'].trim().slice(0, 40) }
+        : {}),
+    },
+    shownCount: prev ? Number(prev['shownCount'] ?? 0) : 0,
+    clickedCount: prev ? Number(prev['clickedCount'] ?? 0) : 0,
+    createdAt: prev?.['createdAt'] ?? nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (prev) {
+    catalog.campaigns = catalog.campaigns.map((c) => (c['id'] === safeId ? sanitized : c));
+  } else {
+    catalog.campaigns = [sanitized, ...catalog.campaigns];
+  }
+  persistStoreToDisk();
+  res.json({ campaign: sanitized });
+});
+
+app.delete('/api/v1/merchant/stores/:storeId/campaigns/:campaignId', (req, res) => {
+  const account = verifyBearerRequest(req);
+  if (!account || !account.emailVerified) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const storeId = String(req.params['storeId'] || '').trim();
+  const campaignId = String(req.params['campaignId'] || '').trim();
+  const existing = merchantStoresById.get(storeId);
+  if (!existing || existing['ownerUid'] !== account.uid) {
+    res.status(404).json({ error: 'Store not found or access denied.' });
+    return;
+  }
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (catalog && Array.isArray(catalog.campaigns)) {
+    catalog.campaigns = catalog.campaigns.filter((c) => c['id'] !== campaignId);
+    persistStoreToDisk();
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/v1/storefront/stores/:slug/campaigns/:campaignId/event', (req, res) => {
+  const slug = String(req.params['slug'] || '').trim().toLowerCase();
+  const campaignId = String(req.params['campaignId'] || '').trim();
+  const store = merchantStoresBySlug.get(slug);
+  if (!store || store['active'] === false) {
+    res.status(404).json({ error: 'Storefront not found.' });
+    return;
+  }
+  const storeId = String(store['id']);
+  const catalog = merchantCatalogByTenantId.get(storeId);
+  if (!catalog || !Array.isArray(catalog.campaigns)) {
+    res.status(404).json({ error: 'Campaign not found.' });
+    return;
+  }
+  const evtType = req.body?.type === 'clicked' ? 'clicked' : 'shown';
+  const target = catalog.campaigns.find((c) => c['id'] === campaignId);
+  if (!target) {
+    res.status(404).json({ error: 'Campaign not found.' });
+    return;
+  }
+  if (evtType === 'clicked') {
+    target['clickedCount'] = Number(target['clickedCount'] ?? 0) + 1;
+  } else {
+    target['shownCount'] = Number(target['shownCount'] ?? 0) + 1;
+  }
+  target['updatedAt'] = new Date().toISOString();
+  persistStoreToDisk();
+  res.json({ ok: true });
 });
 
 app.post('/api/v1/storefront/stores/:slug/orders', async (req, res) => {
@@ -1996,6 +2668,7 @@ app.post('/api/v1/storefront/stores/:slug/orders', async (req, res) => {
 
   const storeId = String(store['id']);
   // Final server-side fraud check before order confirmation
+  const rawIp = extractRawClientIp(req);
   const ipHash = extractClientIpHash(req);
   const fraudOutcome = await runFraudCheckEngine({
     rawPhone: phone,
@@ -2003,8 +2676,12 @@ app.post('/api/v1/storefront/stores/:slug/orders', async (req, res) => {
     actorUid: null,
     mode: 'checkout',
     checkType: 'order_confirm',
+    customerName: order.customerName,
+    customerAddress: order.customerAddress,
+    rawIp,
     ipHash,
     deviceProviderId: typeof req.body?.deviceToken === 'string' ? req.body.deviceToken : null,
+    browserSignalId: typeof req.body?.browserSignalId === 'string' ? req.body.browserSignalId : null,
   });
   let serverOrderStatus = 'PENDING';
   let serverFraudScore = 100;
@@ -2117,6 +2794,29 @@ app.post('/api/v1/storefront/stores/:slug/orders', async (req, res) => {
       ? order.orderNumber
       : `${prefix}-${Date.now().toString().slice(-5)}`;
 
+  const rawFbp =
+    typeof order.fbp === 'string'
+      ? order.fbp.slice(0, 200)
+      : typeof req.body?.pixelSignals?.fbp === 'string'
+        ? req.body.pixelSignals.fbp.slice(0, 200)
+        : undefined;
+  const rawFbc =
+    typeof order.fbc === 'string'
+      ? order.fbc.slice(0, 200)
+      : typeof req.body?.pixelSignals?.fbc === 'string'
+        ? req.body.pixelSignals.fbc.slice(0, 200)
+        : undefined;
+  const eventSourceUrl =
+    typeof req.body?.pixelSignals?.eventSourceUrl === 'string'
+      ? req.body.pixelSignals.eventSourceUrl.slice(0, 500)
+      : undefined;
+  const clientUserAgent =
+    typeof req.body?.pixelSignals?.userAgent === 'string'
+      ? req.body.pixelSignals.userAgent.slice(0, 400)
+      : typeof req.headers['user-agent'] === 'string'
+        ? req.headers['user-agent'].slice(0, 400)
+        : undefined;
+
   const safeOrder: Record<string, unknown> = {
     id: ordId,
     tenantId: storeId,
@@ -2142,12 +2842,57 @@ app.post('/api/v1/storefront/stores/:slug/orders', async (req, res) => {
     orderStatus: serverOrderStatus,
     isRead: false,
     isPreOrder: false,
+    ...(rawFbp ? { fbp: rawFbp } : {}),
+    ...(rawFbc ? { fbc: rawFbc } : {}),
     createdAt: nowIso,
     updatedAt: nowIso,
   };
   catalog.orders = [safeOrder, ...catalog.orders];
   persistStoreToDisk();
-  res.status(201).json({ order: safeOrder });
+
+  const pxPublic = (store['pixelPublicConfig'] ?? {}) as Record<string, unknown>;
+  const pixelHold = recordOrderPixelEvent({
+    tenantId: storeId,
+    orderId: ordId,
+    orderNumber: ordNum,
+    value: grandTotal,
+    currency: 'BDT',
+    customerPhone: phone,
+    customerName: String(safeOrder['customerName']),
+    fbp: rawFbp,
+    fbc: rawFbc,
+    clientIp: rawIp,
+    clientUserAgent,
+    eventSourceUrl,
+    eventTime: nowIso,
+    pixelIdOverride: typeof pxPublic['pixelId'] === 'string' ? pxPublic['pixelId'] : undefined,
+    isolationOverride:
+      typeof pxPublic['isolateModeEnabled'] === 'boolean'
+        ? pxPublic['isolateModeEnabled']
+        : undefined,
+    delayCapiUntilOverride:
+      pxPublic['delayCapiUntil'] === 'order_confirm' ||
+      pxPublic['delayCapiUntil'] === 'delivery_confirm'
+        ? pxPublic['delayCapiUntil']
+        : undefined,
+  });
+  if (pixelHold.shouldDispatchImmediately) {
+    void dispatchPixelEventById(storeId, pixelHold.event.id).catch(() => undefined);
+  }
+
+  void sendTenantTelegramAlert({
+    tenantId: storeId,
+    kind: 'new_order',
+    title: `New Order ${ordNum}`,
+    lines: [
+      `Customer: ${safeOrder['customerName']}`,
+      `Phone: ${phone}`,
+      `Total: ৳${grandTotal} (${paymentMethod})`,
+      `Status: ${serverOrderStatus} | Courier Score: ${serverFraudScore}%`,
+    ],
+  });
+
+  res.status(201).json({ order: safeOrder, pixelEvent: pixelHold.event });
 });
 
 app.post('/api/v1/storefront/stores/:slug/reviews', (req, res) => {
@@ -2200,39 +2945,49 @@ app.post('/api/v1/storefront/stores/:slug/reviews', (req, res) => {
 // FRAUD CHECKER API ENGINE, KEY POOL, QUOTAS & VERIFICATION CHANNELS
 // Mounted on both /v1 and /api/v1 before Angular SSR catch-all
 // =============================================================================
+const resolveAuthenticatedActor = async (
+  req: express.Request,
+): Promise<ResolvedFraudActor | null> => {
+  const fbUser = await verifyFirebaseAnyUserToken(req);
+  if (fbUser) {
+    const isSuperAdmin = SUPER_ADMIN_EMAILS_SERVER.has(fbUser.email);
+    return {
+      uid: fbUser.uid,
+      email: fbUser.email,
+      isSuperAdmin,
+      authorizeTenant: async (tenantId: string) =>
+        isSuperAdmin ? true : checkFirebaseUserOwnsTenant(tenantId, fbUser.uid, fbUser.idToken),
+    };
+  }
+
+  const serverAccount = verifyBearerRequest(req);
+  if (serverAccount && serverAccount.emailVerified) {
+    return {
+      uid: serverAccount.uid,
+      email: serverAccount.email,
+      isSuperAdmin: false,
+      authorizeTenant: async (tenantId: string) => {
+        const st = merchantStoresById.get(tenantId);
+        return Boolean(st && st['ownerUid'] === serverAccount.uid);
+      },
+    };
+  }
+  return null;
+};
+
 const fraudApiRouter = createFraudApiRouter({
   verifySuperAdmin: verifySuperAdminFirebaseToken,
-  resolveAuthenticatedActor: async (req): Promise<ResolvedFraudActor | null> => {
-    const fbUser = await verifyFirebaseAnyUserToken(req);
-    if (fbUser) {
-      const isSuperAdmin = SUPER_ADMIN_EMAILS_SERVER.has(fbUser.email);
-      return {
-        uid: fbUser.uid,
-        email: fbUser.email,
-        isSuperAdmin,
-        authorizeTenant: async (tenantId: string) =>
-          isSuperAdmin ? true : checkFirebaseUserOwnsTenant(tenantId, fbUser.uid, fbUser.idToken),
-      };
-    }
+  resolveAuthenticatedActor,
+});
 
-    const serverAccount = verifyBearerRequest(req);
-    if (serverAccount && serverAccount.emailVerified) {
-      return {
-        uid: serverAccount.uid,
-        email: serverAccount.email,
-        isSuperAdmin: false,
-        authorizeTenant: async (tenantId: string) => {
-          const st = merchantStoresById.get(tenantId);
-          return Boolean(st && st['ownerUid'] === serverAccount.uid);
-        },
-      };
-    }
-    return null;
-  },
+const pixelApiRouter = createPixelApiRouter({
+  resolveAuthenticatedActor,
 });
 
 app.use('/v1', fraudApiRouter);
 app.use('/api/v1', fraudApiRouter);
+app.use('/v1', pixelApiRouter);
+app.use('/api/v1', pixelApiRouter);
 
 /**
  * Serve static files from /browser

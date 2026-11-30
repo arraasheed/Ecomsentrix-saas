@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
+import { DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE } from '../../core/models/saas.models';
 
 export interface CheckoutEnabledChannel {
   channel: 'sms' | 'whatsapp' | 'email';
@@ -16,6 +17,12 @@ export interface CheckoutGuardModalState {
   tenantId: string;
   storeName: string;
   whatsappNumber?: string;
+  fallbackPhone?: string;
+  blockMessage?: string;
+  customerName?: string;
+  customerAddress?: string;
+  cartSummary?: string;
+  grandTotal?: number;
   enabledChannels: CheckoutEnabledChannel[];
   preferredChannel: 'sms' | 'whatsapp' | 'email';
   enableManualFallback: boolean;
@@ -46,24 +53,24 @@ export interface CheckoutGuardModalState {
               <span
                 [class]="
                   st.mode === 'block'
-                    ? 'flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-700 shrink-0'
+                    ? 'flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 shrink-0'
                     : 'flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-100 text-zinc-900 shrink-0'
                 "
               >
                 <mat-icon class="!text-[20px] !w-5 !h-5">
-                  {{ st.mode === 'block' ? 'support_agent' : 'verified_user' }}
+                  {{ st.mode === 'block' ? 'chat' : 'verified_user' }}
                 </mat-icon>
               </span>
               <div>
                 <h3 class="text-sm font-bold text-zinc-950">
                   @if (st.mode === 'block') {
-                    {{ isBn() ? 'অর্ডার কনফার্মেশন সহায়তা' : 'Order Confirmation Support' }}
+                    {{ isBn() ? 'হোয়াটসঅ্যাপে সরাসরি অর্ডার সহায়তা' : 'Direct WhatsApp Order Support' }}
                   } @else {
                     {{ isBn() ? 'যোগাযোগ ভেরিফিকেশন' : 'Quick Contact Verification' }}
                   }
                 </h3>
                 <p class="mt-0.5 text-[11px] text-zinc-500">
-                  {{ st.storeName }} · <span class="font-mono">{{ st.maskedPhone }}</span>
+                  {{ st.storeName }}
                 </p>
               </div>
             </div>
@@ -79,30 +86,51 @@ export interface CheckoutGuardModalState {
 
           <div class="p-5 space-y-4">
             @if (st.mode === 'block') {
-              <!-- Neutral Block / Support Confirmation Modal -->
-              <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-2 text-zinc-700">
-                <p class="font-semibold text-zinc-950">
-                  {{ isBn()
-                    ? 'আপনার অর্ডারটি নিশ্চিত করতে অনুগ্রহ করে আমাদের কাস্টমার কেয়ার টিমের সাথে যোগাযোগ করুন।'
-                    : 'Please contact our customer care team to confirm this order manually.' }}
-                </p>
-                <p class="text-[11px] text-zinc-600 leading-relaxed">
-                  {{ isBn()
-                    ? 'অনলাইন চেকআউটে স্বয়ংক্রিয় অর্ডার সীমাবদ্ধ রয়েছে। নিচের হোয়াটসঅ্যাপ বা সাপোর্ট বাটনে ক্লিক করে দ্রুত অর্ডার কনফার্ম করুন।'
-                    : 'Automated checkout is currently paused for this request. Tap below to confirm directly with our support representative.' }}
+              <!-- Polite Technical Notice + Direct WhatsApp Redirect -->
+              <div class="rounded-xl border border-amber-200/80 bg-amber-50/70 p-4 text-zinc-800">
+                <p class="text-[13px] font-medium leading-relaxed text-zinc-900">
+                  {{ displayBlockMessage() }}
                 </p>
               </div>
+
+              @if (displayWhatsappNumber(); as waNum) {
+                <div class="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white shrink-0">
+                      <mat-icon class="!text-[17px] !w-[17px] !h-[17px]">chat</mat-icon>
+                    </span>
+                    <div class="min-w-0">
+                      <p class="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">
+                        {{ isBn() ? 'অর্ডার হোয়াটসঅ্যাপ নম্বর' : 'WhatsApp Order Number' }}
+                      </p>
+                      <p class="font-mono text-sm font-bold text-zinc-950 truncate">{{ waNum }}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    (click)="copyWhatsappNumber(waNum)"
+                    class="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 shrink-0"
+                  >
+                    <mat-icon class="!text-[14px] !w-3.5 !h-3.5">{{ copiedNumber() ? 'check' : 'content_copy' }}</mat-icon>
+                    <span>{{ copiedNumber() ? (isBn() ? 'কপি হয়েছে' : 'Copied') : (isBn() ? 'কপি' : 'Copy') }}</span>
+                  </button>
+                </div>
+              }
 
               @if (whatsappHref(); as waLink) {
                 <a
                   [href]="waLink"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                  class="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 transition-colors"
                 >
                   <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">chat</mat-icon>
-                  <span>{{ isBn() ? 'হোয়াটসঅ্যাপে কনফার্ম করুন' : 'Confirm via WhatsApp Support' }}</span>
+                  <span>{{ isBn() ? 'হোয়াটসঅ্যাপে সরাসরি অর্ডার করুন' : 'Order Directly on WhatsApp' }}</span>
                 </a>
+              } @else {
+                <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-center text-[11px] text-zinc-600">
+                  {{ isBn() ? 'অনুগ্রহ করে স্টোরের কাস্টমার সাপোর্ট নম্বরে যোগাযোগ করুন।' : 'Please contact the store support number to complete your order.' }}
+                </div>
               }
 
               <button
@@ -247,6 +275,7 @@ export class CheckoutVerificationModal {
   readonly sending = signal(false);
   readonly verifying = signal(false);
   readonly statusMessage = signal<string | null>(null);
+  readonly copiedNumber = signal(false);
 
   readonly emailControl = new FormControl('', {
     nonNullable: true,
@@ -257,15 +286,32 @@ export class CheckoutVerificationModal {
     validators: [Validators.required, Validators.pattern(/^\d{6}$/)],
   });
 
+  readonly displayBlockMessage = computed(() => {
+    const custom = this.state()?.blockMessage?.trim();
+    return custom || DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE;
+  });
+
+  readonly displayWhatsappNumber = computed<string | null>(() => {
+    const st = this.state();
+    const candidate = st?.whatsappNumber?.trim() || st?.fallbackPhone?.trim() || '';
+    return candidate || null;
+  });
+
   readonly whatsappHref = computed<string | null>(() => {
     const st = this.state();
-    const rawWa = st?.whatsappNumber?.replace(/\D/g, '') || '';
+    const chosen = st?.whatsappNumber?.trim() || st?.fallbackPhone?.trim() || '';
+    const rawWa = chosen.replace(/\D/g, '');
     if (!rawWa) return null;
     const normWa = rawWa.startsWith('01') ? `88${rawWa}` : rawWa;
-    const text = encodeURIComponent(
-      `Hello ${st?.storeName || ''}, I would like to confirm my order for phone ${st?.maskedPhone || ''}.`,
-    );
-    return `https://wa.me/${normWa}?text=${text}`;
+    const lines = [
+      `আসসালামু আলাইকুম ${st?.storeName || ''}, আমি সরাসরি হোয়াটসঅ্যাপে অর্ডার করতে চাই:`,
+      ...(st?.cartSummary ? [`পণ্য: ${st.cartSummary}`] : []),
+      ...(st?.grandTotal ? [`সর্বমোট: ৳${st.grandTotal}`] : []),
+      ...(st?.customerName ? [`নাম: ${st.customerName}`] : []),
+      ...(st?.phone ? [`মোবাইল: ${st.phone}`] : []),
+      ...(st?.customerAddress ? [`ঠিকানা: ${st.customerAddress}`] : []),
+    ];
+    return `https://wa.me/${normWa}?text=${encodeURIComponent(lines.join('\n'))}`;
   });
 
   constructor() {
@@ -274,6 +320,7 @@ export class CheckoutVerificationModal {
       if (st) {
         this.challengeId.set(null);
         this.statusMessage.set(null);
+        this.copiedNumber.set(false);
         this.codeControl.reset('');
         const pref = st.preferredChannel;
         const firstEnabled =
@@ -283,6 +330,14 @@ export class CheckoutVerificationModal {
         this.selectedChannel.set(firstEnabled);
       }
     });
+  }
+
+  copyWhatsappNumber(num: string): void {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(num);
+      this.copiedNumber.set(true);
+      setTimeout(() => this.copiedNumber.set(false), 2000);
+    }
   }
 
   async sendOtp(): Promise<void> {

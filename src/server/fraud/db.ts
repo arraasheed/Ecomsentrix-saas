@@ -9,7 +9,9 @@ import { dirname, join } from 'node:path';
 import type {
   AuditLogRecord,
   FraudDatabaseSnapshot,
+  TelegramStoreAlertConfig,
   TenantShieldRuleRecord,
+  TenantThresholdPolicy,
   TenantVerificationPolicyRecord,
   VerificationChannelName,
   VerificationChannelServerRecord,
@@ -17,12 +19,33 @@ import type {
 } from './types';
 
 const FRAUD_DATA_FILE = join(process.cwd(), '.data', 'fraud-shield-db.json');
+const FRAUD_MASTER_KEY_FILE = join(process.cwd(), '.data', '.fraud-master.key');
 
-// Derived 32-byte AES-256 key from server-side env (never exposed to browser)
-const RAW_SECRET_MATERIAL =
-  process.env['FRAUD_KEY_ENC_SECRET']?.trim() ||
-  process.env['SESSION_SECRET']?.trim() ||
-  randomBytes(32).toString('hex');
+function resolveMasterSecretMaterial(): string {
+  const envSecret =
+    process.env['FRAUD_KEY_ENC_SECRET']?.trim() ||
+    process.env['SESSION_SECRET']?.trim();
+  if (envSecret) return envSecret;
+
+  try {
+    if (existsSync(FRAUD_MASTER_KEY_FILE)) {
+      const saved = readFileSync(FRAUD_MASTER_KEY_FILE, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const dir = dirname(FRAUD_MASTER_KEY_FILE);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const generated = randomBytes(32).toString('hex');
+    writeFileSync(FRAUD_MASTER_KEY_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return randomBytes(32).toString('hex');
+  }
+}
+
+// Derived 32-byte AES-256 key from server-side env or persistent local server key (never exposed to browser)
+const RAW_SECRET_MATERIAL = resolveMasterSecretMaterial();
 
 export const FRAUD_HASH_SALT = createHash('sha256')
   .update(`salt::${RAW_SECRET_MATERIAL}`)
@@ -109,6 +132,9 @@ function emptyDb(): FraudDatabaseSnapshot {
     challenges: [],
     signalEdges: [],
     shieldRules: [],
+    tenantPolicies: [],
+    telegramConfigs: [],
+    orderAttempts: [],
     auditLogs: [],
   };
 }
@@ -119,7 +145,13 @@ let lastMtimeMs = -1;
 export function loadFraudDb(): FraudDatabaseSnapshot {
   try {
     if (!existsSync(FRAUD_DATA_FILE)) {
-      bootstrapEnvDefaults(dbCache);
+      if (lastMtimeMs !== -1) {
+        dbCache = emptyDb();
+        lastMtimeMs = -1;
+      }
+      if (bootstrapEnvDefaults(dbCache)) {
+        persistFraudDb();
+      }
       return dbCache;
     }
     const st = statSync(FRAUD_DATA_FILE);
@@ -141,10 +173,17 @@ export function loadFraudDb(): FraudDatabaseSnapshot {
       challenges: Array.isArray(parsed.challenges) ? parsed.challenges : [],
       signalEdges: Array.isArray(parsed.signalEdges) ? parsed.signalEdges : [],
       shieldRules: Array.isArray(parsed.shieldRules) ? parsed.shieldRules : [],
+      tenantPolicies: Array.isArray(parsed.tenantPolicies) ? parsed.tenantPolicies : [],
+      telegramConfigs: Array.isArray(parsed.telegramConfigs) ? parsed.telegramConfigs : [],
+      orderAttempts: Array.isArray(parsed.orderAttempts) ? parsed.orderAttempts : [],
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     };
-    bootstrapEnvDefaults(dbCache);
-    lastMtimeMs = st.mtimeMs;
+    const healed = bootstrapEnvDefaults(dbCache);
+    if (healed) {
+      persistFraudDb();
+    } else {
+      lastMtimeMs = st.mtimeMs;
+    }
     return dbCache;
   } catch (err) {
     console.error('[FraudDB] Failed to load:', err instanceof Error ? err.message : err);
@@ -152,13 +191,14 @@ export function loadFraudDb(): FraudDatabaseSnapshot {
   }
 }
 
-function bootstrapEnvDefaults(db: FraudDatabaseSnapshot): void {
+function bootstrapEnvDefaults(db: FraudDatabaseSnapshot): boolean {
   const today = todayDhakaDate();
   const nowIso = new Date().toISOString();
+  let dirty = false;
 
   // Auto-sync any provider tokens configured via server env (without deactivating unconfigured slots)
   const envProviders: { id: string; envKeys: string[]; courierName: string; dailyLimit: number }[] = [
-    { id: 'key_env_bdcourier', envKeys: ['BD_COURIER_API_KEY'], courierName: 'BD Courier', dailyLimit: 250 },
+    { id: 'key_env_bdcourier', envKeys: ['BD_COURIER_API_KEY'], courierName: 'BD Courier', dailyLimit: 50 },
     {
       id: 'key_env_packzy',
       envKeys: ['PACKZY_API_KEY', 'STEADFAST_API_KEY'],
@@ -201,16 +241,22 @@ function bootstrapEnvDefaults(db: FraudDatabaseSnapshot): void {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-    } else if (existing.maskedPreview !== preview && existing.status !== 'revoked') {
-      // Auto-refresh when operator updates env token
-      existing.encryptedKey = encryptServerSecret(rawVal);
-      existing.maskedPreview = preview;
-      existing.status = 'active';
-      existing.failureCount = 0;
-      existing.lastError = null;
-      existing.updatedAt = nowIso;
+      dirty = true;
+    } else if (existing.status !== 'revoked') {
+      const cannotDecrypt = !decryptServerSecret(existing.encryptedKey);
+      if (existing.maskedPreview !== preview || cannotDecrypt) {
+        // Auto-refresh or heal encryption whenever env token changed or old key couldn't decrypt
+        existing.encryptedKey = encryptServerSecret(rawVal);
+        existing.maskedPreview = preview;
+        existing.status = 'active';
+        existing.failureCount = 0;
+        existing.lastError = null;
+        existing.updatedAt = nowIso;
+        dirty = true;
+      }
     }
   }
+  return dirty;
 }
 
 export function persistFraudDb(): void {
@@ -441,3 +487,205 @@ export function ensureTenantShieldRules(tenantId: string): TenantShieldRuleRecor
   persistFraudDb();
   return defaults;
 }
+
+export function getTenantThresholdPolicy(tenantId: string): TenantThresholdPolicy {
+  const db = loadFraudDb();
+  db.tenantPolicies ??= [];
+  const existing = db.tenantPolicies.find((p) => p.tenantId === tenantId);
+  const defaults: TenantThresholdPolicy = {
+    tenantId,
+    enableAutomatedShield: true,
+    liveCourierCheckOnCheckout: true,
+    autoBlockCodBelowThreshold: false,
+    minSafeCourierRatePct: 65,
+    highRiskThresholdPct: 80,
+    mediumRiskThresholdPct: 50,
+    duplicateCooldownMin: 15,
+    highRiskAction: 'BLOCK',
+    mediumRiskAction: 'REVIEW',
+    lowRiskAction: 'ALLOW',
+    checkSharedFraudNetwork: true,
+    logAllRiskDecisions: true,
+    enableVpnProxyCheck: true,
+    vpnProxyAction: 'REVIEW',
+    enableGibberishFilter: true,
+    enableOrderFrequencyLimit: true,
+    maxOrdersPerWindow: 3,
+    orderFrequencyWindowMin: 60,
+    requirePartialAdvanceOnRisk: false,
+    updatedAt: new Date().toISOString(),
+  };
+  return existing ? { ...defaults, ...existing } : defaults;
+}
+
+export function upsertTenantThresholdPolicy(
+  tenantId: string,
+  patch: Partial<TenantThresholdPolicy>,
+): TenantThresholdPolicy {
+  const db = loadFraudDb();
+  db.tenantPolicies ??= [];
+  const current = getTenantThresholdPolicy(tenantId);
+  const clamp = (v: unknown, min: number, max: number, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+  };
+  const next: TenantThresholdPolicy = {
+    tenantId,
+    enableAutomatedShield:
+      typeof patch.enableAutomatedShield === 'boolean'
+        ? patch.enableAutomatedShield
+        : current.enableAutomatedShield,
+    liveCourierCheckOnCheckout:
+      typeof patch.liveCourierCheckOnCheckout === 'boolean'
+        ? patch.liveCourierCheckOnCheckout
+        : current.liveCourierCheckOnCheckout,
+    autoBlockCodBelowThreshold:
+      typeof patch.autoBlockCodBelowThreshold === 'boolean'
+        ? patch.autoBlockCodBelowThreshold
+        : current.autoBlockCodBelowThreshold,
+    minSafeCourierRatePct: clamp(patch.minSafeCourierRatePct, 10, 100, current.minSafeCourierRatePct),
+    highRiskThresholdPct: clamp(patch.highRiskThresholdPct, 50, 100, current.highRiskThresholdPct),
+    mediumRiskThresholdPct: clamp(patch.mediumRiskThresholdPct, 20, 85, current.mediumRiskThresholdPct),
+    duplicateCooldownMin: clamp(patch.duplicateCooldownMin, 1, 1440, current.duplicateCooldownMin),
+    highRiskAction: patch.highRiskAction === 'REVIEW' ? 'REVIEW' : patch.highRiskAction === 'BLOCK' ? 'BLOCK' : current.highRiskAction,
+    mediumRiskAction: patch.mediumRiskAction === 'ALLOW' ? 'ALLOW' : patch.mediumRiskAction === 'REVIEW' ? 'REVIEW' : current.mediumRiskAction,
+    lowRiskAction: patch.lowRiskAction === 'REVIEW' ? 'REVIEW' : patch.lowRiskAction === 'ALLOW' ? 'ALLOW' : current.lowRiskAction,
+    checkSharedFraudNetwork:
+      typeof patch.checkSharedFraudNetwork === 'boolean'
+        ? patch.checkSharedFraudNetwork
+        : current.checkSharedFraudNetwork,
+    logAllRiskDecisions:
+      typeof patch.logAllRiskDecisions === 'boolean'
+        ? patch.logAllRiskDecisions
+        : current.logAllRiskDecisions,
+    enableVpnProxyCheck:
+      typeof patch.enableVpnProxyCheck === 'boolean'
+        ? patch.enableVpnProxyCheck
+        : current.enableVpnProxyCheck,
+    vpnProxyAction:
+      patch.vpnProxyAction === 'BLOCK'
+        ? 'BLOCK'
+        : patch.vpnProxyAction === 'REVIEW'
+          ? 'REVIEW'
+          : current.vpnProxyAction,
+    enableGibberishFilter:
+      typeof patch.enableGibberishFilter === 'boolean'
+        ? patch.enableGibberishFilter
+        : current.enableGibberishFilter,
+    enableOrderFrequencyLimit:
+      typeof patch.enableOrderFrequencyLimit === 'boolean'
+        ? patch.enableOrderFrequencyLimit
+        : current.enableOrderFrequencyLimit,
+    maxOrdersPerWindow: clamp(patch.maxOrdersPerWindow, 1, 50, current.maxOrdersPerWindow),
+    orderFrequencyWindowMin: clamp(patch.orderFrequencyWindowMin, 5, 1440, current.orderFrequencyWindowMin),
+    requirePartialAdvanceOnRisk:
+      typeof patch.requirePartialAdvanceOnRisk === 'boolean'
+        ? patch.requirePartialAdvanceOnRisk
+        : current.requirePartialAdvanceOnRisk,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const idx = db.tenantPolicies.findIndex((p) => p.tenantId === tenantId);
+  if (idx >= 0) {
+    db.tenantPolicies[idx] = next;
+  } else {
+    db.tenantPolicies.push(next);
+  }
+  persistFraudDb();
+  return next;
+}
+
+export function getPublicTenantTelegramConfig(tenantId: string): Omit<TelegramStoreAlertConfig, 'encryptedBotToken'> & {
+  tokenConfigured: boolean;
+} {
+  const db = loadFraudDb();
+  db.telegramConfigs ??= [];
+  const existing = db.telegramConfigs.find((t) => t.tenantId === tenantId);
+  if (!existing) {
+    return {
+      tenantId,
+      enabled: false,
+      maskedTokenPreview: null,
+      tokenConfigured: false,
+      chatId: '',
+      notifyNewOrder: true,
+      notifyIncompleteOrder: true,
+      notifyBlockedFraud: true,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  return {
+    tenantId: existing.tenantId,
+    enabled: existing.enabled,
+    maskedTokenPreview: existing.maskedTokenPreview,
+    tokenConfigured: Boolean(existing.encryptedBotToken),
+    chatId: existing.chatId,
+    notifyNewOrder: existing.notifyNewOrder,
+    notifyIncompleteOrder: existing.notifyIncompleteOrder,
+    notifyBlockedFraud: existing.notifyBlockedFraud,
+    updatedAt: existing.updatedAt,
+  };
+}
+
+export function upsertTenantTelegramConfig(
+  tenantId: string,
+  patch: {
+    enabled?: boolean;
+    botToken?: string;
+    chatId?: string;
+    notifyNewOrder?: boolean;
+    notifyIncompleteOrder?: boolean;
+    notifyBlockedFraud?: boolean;
+  },
+): ReturnType<typeof getPublicTenantTelegramConfig> {
+  const db = loadFraudDb();
+  db.telegramConfigs ??= [];
+  let rec = db.telegramConfigs.find((t) => t.tenantId === tenantId);
+  const nowIso = new Date().toISOString();
+  if (!rec) {
+    rec = {
+      tenantId,
+      enabled: false,
+      encryptedBotToken: '',
+      maskedTokenPreview: null,
+      chatId: '',
+      notifyNewOrder: true,
+      notifyIncompleteOrder: true,
+      notifyBlockedFraud: true,
+      updatedAt: nowIso,
+    };
+    db.telegramConfigs.push(rec);
+  }
+  if (typeof patch.botToken === 'string' && patch.botToken.trim().length > 10) {
+    const rawTok = patch.botToken.trim();
+    rec.encryptedBotToken = encryptServerSecret(rawTok);
+    rec.maskedTokenPreview = maskSecretPreview(rawTok);
+  }
+  if (typeof patch.chatId === 'string') {
+    rec.chatId = patch.chatId.trim().slice(0, 80);
+  }
+  if (typeof patch.enabled === 'boolean') rec.enabled = patch.enabled;
+  if (typeof patch.notifyNewOrder === 'boolean') rec.notifyNewOrder = patch.notifyNewOrder;
+  if (typeof patch.notifyIncompleteOrder === 'boolean') {
+    rec.notifyIncompleteOrder = patch.notifyIncompleteOrder;
+  }
+  if (typeof patch.notifyBlockedFraud === 'boolean') rec.notifyBlockedFraud = patch.notifyBlockedFraud;
+  rec.updatedAt = nowIso;
+  persistFraudDb();
+  return getPublicTenantTelegramConfig(tenantId);
+}
+
+export function getDecryptedTelegramCredentials(tenantId: string): {
+  botToken: string;
+  chatId: string;
+  config: TelegramStoreAlertConfig;
+} | null {
+  const db = loadFraudDb();
+  const rec = (db.telegramConfigs ?? []).find((t) => t.tenantId === tenantId);
+  if (!rec || !rec.enabled || !rec.encryptedBotToken || !rec.chatId) return null;
+  const botToken = decryptServerSecret(rec.encryptedBotToken);
+  if (!botToken) return null;
+  return { botToken, chatId: rec.chatId, config: rec };
+}
+
+

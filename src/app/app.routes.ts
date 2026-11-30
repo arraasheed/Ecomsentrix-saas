@@ -202,6 +202,27 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'campaigns',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-campaigns.page').then(
+            (m) => m.AdminCampaignsPage,
+          ),
+      },
+      {
+        path: 'campaigns/new',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-campaign-builder.page').then(
+            (m) => m.AdminCampaignBuilderPage,
+          ),
+      },
+      {
+        path: 'campaigns/:id/edit',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-campaign-builder.page').then(
+            (m) => m.AdminCampaignBuilderPage,
+          ),
+      },
+      {
         path: 'feature-hub',
         loadComponent: () =>
           import('./features/store-admin/pages/admin-settings-hub.page').then(
@@ -216,10 +237,24 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'settings/payment-methods',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-payment-gateways.page').then(
+            (m) => m.AdminPaymentGatewaysPage,
+          ),
+      },
+      {
         path: 'settings/:settingKey',
         loadComponent: () =>
           import('./features/store-admin/pages/admin-setting-detail.page').then(
             (m) => m.AdminSettingDetailPage,
+          ),
+      },
+      {
+        path: 'finance/payment-gateways',
+        loadComponent: () =>
+          import('./features/store-admin/pages/admin-payment-gateways.page').then(
+            (m) => m.AdminPaymentGatewaysPage,
           ),
       },
       {
@@ -309,10 +344,9 @@ export const routes: Routes = [
       },
       {
         path: 'notifications',
-        data: { section: 'notifications' },
         loadComponent: () =>
-          import('./features/store-admin/pages/admin-setting-detail.page').then(
-            (m) => m.AdminSettingDetailPage,
+          import('./features/store-admin/pages/admin-notifications.page').then(
+            (m) => m.AdminNotificationsPage,
           ),
       },
       {

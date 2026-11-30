@@ -2,7 +2,12 @@ import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { FraudBlockRule, FraudBlockType, computeFraudTokenHash } from '../../../core/models/saas.models';
+import {
+  DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE,
+  FraudBlockRule,
+  FraudBlockType,
+  computeFraudTokenHash,
+} from '../../../core/models/saas.models';
 import { AdminI18nService } from '../../../core/services/admin-i18n.service';
 import { SaasStoreService } from '../../../core/services/saas-store.service';
 import { ToastService } from '../../../core/services/toast.service';
@@ -232,6 +237,69 @@ type ShieldTab = 'blocklist' | 'rules' | 'flagged';
               </label>
             </div>
 
+            <div class="border-t border-zinc-200 pt-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-xs font-bold text-zinc-950">
+                    {{ i18n.bi('Polite WhatsApp Redirect Popup (On Blocked Orders)', 'ব্লক অর্ডারে মার্জিত হোয়াটসঅ্যাপ পপআপ বার্তা') }}
+                  </h3>
+                  <p class="text-[11px] text-zinc-500">
+                    {{ i18n.bi('Shown instead of a harsh error when a suspicious or blocked shopper attempts checkout.', 'ফ্রড ডিটেকশন বা ব্লকড কাস্টমার চেকআউটে আসলে রাগী এররের বদলে ভদ্র এই পপআপটি দেখাবে।') }}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  (click)="resetDefaultBlockMessage()"
+                  class="rounded-md border border-zinc-200 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
+                >
+                  {{ i18n.bi('Reset Default', 'ডিফল্ট বার্তা') }}
+                </button>
+              </div>
+
+              <label class="block font-medium text-zinc-700">
+                <span>{{ i18n.bi('Customer Popup Message', 'গ্রাহকের পপআপ মেসেজ') }}</span>
+                <textarea
+                  formControlName="fraudBlockPopupMessage"
+                  rows="3"
+                  maxlength="500"
+                  class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 text-xs text-zinc-900 leading-relaxed focus:border-zinc-950 focus:outline-none"
+                ></textarea>
+              </label>
+
+              <label class="block font-medium text-zinc-700">
+                <span>{{ i18n.bi('Direct Order WhatsApp Number (Optional Override)', 'হোয়াটসঅ্যাপ নম্বর (ঐচ্ছিক ওভাররাইড)') }}</span>
+                <input
+                  type="text"
+                  formControlName="fraudBlockWhatsappNumber"
+                  [placeholder]="saas.activeTenant()?.chatWidgetConfig?.whatsappNumber || '017XXXXXXXX'"
+                  class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono"
+                />
+                <span class="mt-1 block text-[11px] font-normal text-zinc-500">
+                  {{ i18n.bi('Leave blank to automatically use your store Chat Widget WhatsApp / Hotline number.', 'খালি রাখলে স্টোরের সেট করা মূল হোয়াটসঅ্যাপ বা হটলাইন নম্বর স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে।') }}
+                </span>
+              </label>
+
+              <!-- Live Popup Preview -->
+              <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+                <p class="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">
+                  {{ i18n.bi('Live Customer Popup Preview', 'লাইভ কাস্টমার পপআপ প্রিভিউ') }}
+                </p>
+                <p class="text-xs text-zinc-800 leading-relaxed">
+                  {{ rulesForm.controls.fraudBlockPopupMessage.value || defaultPopupMessage }}
+                </p>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white">
+                    <mat-icon class="!text-[15px] !w-4 !h-4">chat</mat-icon>
+                    <span>{{ i18n.bi('Order via WhatsApp', 'হোয়াটসঅ্যাপে অর্ডার করুন') }}</span>
+                  </span>
+                  <span class="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-mono text-[11px] font-semibold text-emerald-900">
+                    <mat-icon class="!text-[14px] !w-3.5 !h-3.5">call</mat-icon>
+                    <span>{{ effectiveWhatsappPreview() }}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
             <button
               type="submit"
               [disabled]="saving()"
@@ -365,6 +433,8 @@ export class AdminFraudShieldPage {
     reason: ['Repeated fake COD cancellations'],
   });
 
+  readonly defaultPopupMessage = DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE;
+
   readonly rulesForm = this.fbBuilder.nonNullable.group({
     enabled: [true],
     autoCheckOnCheckout: [true],
@@ -372,6 +442,8 @@ export class AdminFraudShieldPage {
     blockHighRiskCod: [false],
     autoHoldBelowRate: [45, [Validators.min(0), Validators.max(95)]],
     duplicateCooldownMinutes: [15, [Validators.min(0), Validators.max(1440)]],
+    fraudBlockPopupMessage: [DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE],
+    fraudBlockWhatsappNumber: [''],
   });
 
   readonly activeBlocksCount = computed(() => this.content.fraudBlocks().filter((r) => r.active).length);
@@ -413,10 +485,27 @@ export class AdminFraudShieldPage {
           blockHighRiskCod: cfg.blockHighRiskCod ?? false,
           autoHoldBelowRate: cfg.autoHoldBelowRate ?? 45,
           duplicateCooldownMinutes: cfg.duplicateCooldownMinutes ?? 15,
+          fraudBlockPopupMessage: cfg.fraudBlockPopupMessage || DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE,
+          fraudBlockWhatsappNumber: cfg.fraudBlockWhatsappNumber || '',
         },
         { emitEvent: false },
       );
     });
+  }
+
+  effectiveWhatsappPreview(): string {
+    const custom = this.rulesForm.controls.fraudBlockWhatsappNumber.value.trim();
+    if (custom) return custom;
+    const t = this.saas.activeTenant();
+    return (
+      t?.chatWidgetConfig?.whatsappNumber?.trim() ||
+      t?.orderSettings?.shopProfile?.phoneNumber?.trim() ||
+      '017XXXXXXXX'
+    );
+  }
+
+  resetDefaultBlockMessage(): void {
+    this.rulesForm.controls.fraudBlockPopupMessage.setValue(DEFAULT_FRAUD_BLOCK_POPUP_MESSAGE);
   }
 
   blockValuePlaceholder(): string {

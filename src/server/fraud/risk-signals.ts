@@ -7,6 +7,7 @@ import type {
   RiskSeverity,
   RiskSignalCategory,
   SignalGraphEdgeRecord,
+  TenantThresholdPolicy,
 } from './types';
 
 const BENGALI_DIGITS: Record<string, string> = {
@@ -36,15 +37,18 @@ const COURIER_ALIASES: Record<string, string> = {
   sundarban: 'Sundarban',
   sa_paribahan: 'SA Paribahan',
   'sa paribahan': 'SA Paribahan',
-  dex: 'DEX',
+  dex: 'ParcelDex',
+  parceldex: 'ParcelDex',
+  'parcel dex': 'ParcelDex',
   carrybee: 'CarryBee',
 };
 
 const PROVIDER_TRUST_WEIGHT: Record<string, number> = {
   'BD Courier API': 1.0,
   'Steadfast Packzy': 0.92,
-  'EliteMart Checker': 0.72,
-  'FraudChecker.link': 0.72,
+  Pixahunt: 0.88,
+  'onecodesoft.com': 0.84,
+  'fraudchecker.pro.bd': 0.8,
   'Central Intelligence DB': 0.85,
 };
 
@@ -112,11 +116,12 @@ export interface ConsolidatedCourierMetrics {
 }
 
 /**
- * Normalizes courier aliases across providers and computes weighted consolidated totals
- * rather than naively taking whichever row has max orders.
+ * Normalizes courier aliases across providers and applies the Maximum-per-courier merge rule
+ * (preserving highest total order count per canonical courier, breaking ties by provider trust weight)
+ * so partial caches never dilute fuller real-time courier records.
  */
 export function consolidateProviderRows(outcomes: ProviderOutcome[]): ConsolidatedCourierMetrics {
-  const byCourierAndProvider = new Map<string, { canonical: string; rows: CourierStatRow[] }>();
+  const bestByCourier = new Map<string, CourierStatRow & { trustWeight: number }>();
   const providerTotals: number[] = [];
   let successfulProviders = 0;
 
@@ -130,10 +135,29 @@ export function consolidateProviderRows(outcomes: ProviderOutcome[]): Consolidat
     for (const row of outcome.rows) {
       if (row.orders <= 0 && row.delivery <= 0 && row.cancel <= 0) continue;
       const canonical = normalizeCourierName(row.courier);
-      provOrders += row.orders;
-      const group = byCourierAndProvider.get(canonical) ?? { canonical, rows: [] };
-      group.rows.push({ ...row, canonicalCourier: canonical });
-      byCourierAndProvider.set(canonical, group);
+      const orders = Math.max(0, Math.round(row.orders || row.delivery + row.cancel));
+      const delivery = Math.max(0, Math.min(orders, Math.round(row.delivery)));
+      const cancel = Math.max(0, Math.min(orders, Math.round(row.cancel)));
+      const trustWeight = PROVIDER_TRUST_WEIGHT[row.source] ?? 0.7;
+
+      provOrders += orders;
+      const existing = bestByCourier.get(canonical);
+      if (
+        !existing ||
+        orders > existing.orders ||
+        (orders === existing.orders && trustWeight > existing.trustWeight)
+      ) {
+        bestByCourier.set(canonical, {
+          courier: canonical,
+          canonicalCourier: canonical,
+          orders,
+          delivery,
+          cancel,
+          successRate: orders > 0 ? Math.round((delivery / orders) * 100) : 0,
+          source: row.source,
+          trustWeight,
+        });
+      }
     }
     if (provOrders > 0) {
       providerTotals.push(provOrders);
@@ -152,46 +176,20 @@ export function consolidateProviderRows(outcomes: ProviderOutcome[]): Consolidat
   let totalDelivery = 0;
   let totalCancel = 0;
 
-  for (const [canonical, group] of byCourierAndProvider.entries()) {
-    // Weighted average across distinct provider sources for each canonical courier
-    let weightSum = 0;
-    let wOrders = 0;
-    let wDel = 0;
-    let wCan = 0;
-    let highestTrustSource = group.rows[0]?.source || 'Multi-Source';
-    let bestWeight = -1;
-
-    for (const r of group.rows) {
-      const w = PROVIDER_TRUST_WEIGHT[r.source] ?? 0.65;
-      weightSum += w;
-      wOrders += r.orders * w;
-      wDel += r.delivery * w;
-      wCan += r.cancel * w;
-      if (w > bestWeight) {
-        bestWeight = w;
-        highestTrustSource = r.source;
-      }
-    }
-
-    const orders = Math.max(0, Math.round(weightSum > 0 ? wOrders / weightSum : 0));
-    const delivery = Math.max(0, Math.min(orders, Math.round(weightSum > 0 ? wDel / weightSum : 0)));
-    const cancel = Math.max(0, Math.min(orders, Math.round(weightSum > 0 ? wCan / weightSum : 0)));
-    const successRate = orders > 0 ? Math.round((delivery / orders) * 100) : 0;
-
-    if (orders > 0) {
-      totalOrders += orders;
-      totalDelivery += delivery;
-      totalCancel += cancel;
-      courierSummary.push({
-        courier: canonical,
-        canonicalCourier: canonical,
-        orders,
-        delivery,
-        cancel,
-        successRate,
-        source: highestTrustSource,
-      });
-    }
+  for (const best of bestByCourier.values()) {
+    if (best.orders <= 0) continue;
+    totalOrders += best.orders;
+    totalDelivery += best.delivery;
+    totalCancel += best.cancel;
+    courierSummary.push({
+      courier: best.courier,
+      canonicalCourier: best.canonicalCourier,
+      orders: best.orders,
+      delivery: best.delivery,
+      cancel: best.cancel,
+      successRate: best.successRate,
+      source: best.source,
+    });
   }
 
   courierSummary.sort((a, b) => b.orders - a.orders);
@@ -208,6 +206,54 @@ export function consolidateProviderRows(outcomes: ProviderOutcome[]): Consolidat
   };
 }
 
+/**
+ * Detects obvious fake/gibberish customer names or delivery addresses (e.g. "asdf qwer", "xyz ??? 123", "000000")
+ * while safely allowing legitimate Bengali and English customer details.
+ */
+export function detectGibberishCustomerInput(
+  customerName?: string | null,
+  customerAddress?: string | null,
+): { suspicious: boolean; reason: string | null } {
+  const name = String(customerName ?? '').trim();
+  const addr = String(customerAddress ?? '').trim();
+
+  if (name) {
+    const lowerName = name.toLowerCase();
+    const compactName = lowerName.replace(/\s+/g, '');
+    const hasBengali = /[\u0980-\u09FF]/.test(name);
+    const hasLetter = /[a-zA-Z\u0980-\u09FF]/.test(name);
+    if (
+      compactName.length < 2 ||
+      !hasLetter ||
+      /(.)\1{4,}/.test(compactName) ||
+      /[?]{2,}|[!]{3,}|[*]{3,}/.test(name) ||
+      /\b(asdf|qwer|qwerty|zxcv|hjkl|test|fake|dummy|none|na|null|xxxx|aaaa|1234|0000)\b/i.test(lowerName) ||
+      (!hasBengali && /[bcdfghjklmnpqrstvwxyz]{6,}/i.test(compactName))
+    ) {
+      return { suspicious: true, reason: 'suspicious_or_gibberish_customer_name' };
+    }
+  }
+
+  if (addr) {
+    const lowerAddr = addr.toLowerCase();
+    const compactAddr = lowerAddr.replace(/\s+/g, '');
+    const hasBengali = /[\u0980-\u09FF]/.test(addr);
+    const hasLetter = /[a-zA-Z\u0980-\u09FF]/.test(addr);
+    if (
+      compactAddr.length < 5 ||
+      !hasLetter ||
+      /(.)\1{5,}/.test(compactAddr) ||
+      /[?]{2,}|[!]{3,}/.test(addr) ||
+      /\b(asdf|qwer|qwerty|zxcv|test address|fake|dummy|xxxx|000000)\b/i.test(lowerAddr) ||
+      (!hasBengali && /[bcdfghjklmnpqrstvwxyz]{7,}/i.test(compactAddr))
+    ) {
+      return { suspicious: true, reason: 'suspicious_or_gibberish_delivery_address' };
+    }
+  }
+
+  return { suspicious: false, reason: null };
+}
+
 export interface SignalInputPayload {
   phoneHash: string;
   emailHash?: string | null;
@@ -215,11 +261,15 @@ export interface SignalInputPayload {
   deviceProviderId?: string | null;
   browserSignalId?: string | null;
   vpnProxy?: 'detected' | 'clean' | 'unknown';
+  vpnIspSummary?: string | null;
   bot?: 'detected' | 'clean' | 'unknown';
   incognito?: boolean;
   privacyBrowser?: boolean;
   sameDeviceConfidence?: number;
   crossStoreEdges?: SignalGraphEdgeRecord[];
+  frequencyLimitExceeded?: boolean;
+  frequencyOrderCount?: number;
+  gibberishReason?: string | null;
 }
 
 export interface RiskScoringResult {
@@ -241,10 +291,22 @@ export function evaluateRiskAndDecision(params: {
   outcomes: ProviderOutcome[];
   signalInput: SignalInputPayload;
   minSafeCourierRatePct?: number;
+  policy?: Partial<TenantThresholdPolicy>;
   fromCache?: boolean;
 }): RiskScoringResult {
-  const { consolidated, outcomes, signalInput, fromCache } = params;
-  const minSafe = params.minSafeCourierRatePct ?? 65;
+  const { consolidated, outcomes, signalInput, fromCache, policy } = params;
+  const minSafe = policy?.minSafeCourierRatePct ?? params.minSafeCourierRatePct ?? 65;
+  const highScoreThreshold = policy?.highRiskThresholdPct ?? 70;
+  const medScoreThreshold = policy?.mediumRiskThresholdPct ?? 42;
+  const highAction: FraudDecision =
+    policy?.highRiskAction === 'REVIEW' ? 'review' : 'block';
+  const medAction: FraudDecision =
+    policy?.mediumRiskAction === 'ALLOW' ? 'allow' : 'review';
+  const lowAction: FraudDecision =
+    policy?.lowRiskAction === 'REVIEW' ? 'review' : 'allow';
+  const autoBlockBelow = policy?.autoBlockCodBelowThreshold ?? false;
+  const shieldEnabled = policy?.enableAutomatedShield ?? true;
+  const useSharedNetwork = policy?.checkSharedFraudNetwork ?? true;
 
   const categories: RiskSignalCategory[] = [];
   const reasons: string[] = [];
@@ -310,36 +372,57 @@ export function evaluateRiskAndDecision(params: {
   }
 
   // Cross-store shared fraud network edges (stored tenant-scoped hashed edges)
-  const edges = signalInput.crossStoreEdges ?? [];
+  const edges = useSharedNetwork ? (signalInput.crossStoreEdges ?? []) : [];
+  const vpnEnabled = policy?.enableVpnProxyCheck ?? true;
+  const vpnAction: FraudDecision = policy?.vpnProxyAction === 'BLOCK' ? 'block' : 'review';
   const distinctTenants = new Set(edges.map((e) => e.tenantId)).size;
   const failedEdges = edges.filter((e) => e.outcome === 'failed_order' || e.outcome === 'blocked').length;
+  const blockedOtherStores = new Set(
+    edges.filter((e) => e.outcome === 'blocked').map((e) => e.tenantId),
+  ).size;
 
-  if (distinctTenants >= 3 && failedEdges >= 2) {
+  if (useSharedNetwork && blockedOtherStores >= 2) {
+    addCat('shared_network_risk', `shared_network_blacklisted_across_${blockedOtherStores}_stores`);
+    strongSignals += 2;
+    baseCourierScore = Math.min(99, baseCourierScore + 22);
+  } else if (useSharedNetwork && distinctTenants >= 3 && failedEdges >= 2) {
     addCat('shared_network_risk', `shared_network_failed_across_${distinctTenants}_stores`);
     strongSignals += 1;
     baseCourierScore = Math.min(99, baseCourierScore + 14);
-  } else if (distinctTenants >= 2) {
+  } else if (useSharedNetwork && (distinctTenants >= 2 || blockedOtherStores >= 1)) {
     addCat('shared_network_risk', `shared_network_observed_${distinctTenants}_stores`);
     mediumSignals += 1;
-    baseCourierScore = Math.min(99, baseCourierScore + 7);
+    baseCourierScore = Math.min(99, baseCourierScore + 9);
   }
 
   if (signalInput.deviceProviderId && failedEdges >= 2) {
     addCat('device_risk', 'device_linked_to_previous_failures');
     mediumSignals += 1;
-    baseCourierScore = Math.min(99, baseCourierScore + 8);
+    baseCourierScore = Math.min(99, baseCourierScore + 10);
   }
 
-  if (signalInput.vpnProxy === 'detected') {
-    addCat('vpn_proxy_risk', 'vpn_or_proxy_detected');
+  if (vpnEnabled && signalInput.vpnProxy === 'detected') {
+    addCat('vpn_proxy_risk', signalInput.vpnIspSummary ? `vpn_or_proxy_detected_${signalInput.vpnIspSummary}` : 'vpn_or_proxy_detected');
     mediumSignals += 1;
-    baseCourierScore = Math.min(99, baseCourierScore + 5);
+    baseCourierScore = Math.min(99, baseCourierScore + 12);
+  }
+
+  if (signalInput.frequencyLimitExceeded) {
+    addCat('order_frequency_risk', `order_frequency_limit_exceeded_${signalInput.frequencyOrderCount ?? 3}`);
+    strongSignals += 2;
+    baseCourierScore = Math.min(99, Math.max(baseCourierScore + 25, 82));
+  }
+
+  if (signalInput.gibberishReason) {
+    addCat('gibberish_input_risk', signalInput.gibberishReason);
+    strongSignals += 1;
+    baseCourierScore = Math.min(99, Math.max(baseCourierScore + 20, 74));
   }
 
   if (signalInput.bot === 'detected') {
     addCat('bot_automation_risk', 'automation_signal_detected');
     mediumSignals += 1;
-    baseCourierScore = Math.min(99, baseCourierScore + 10);
+    baseCourierScore = Math.min(99, baseCourierScore + 12);
   }
 
   if (signalInput.incognito || signalInput.privacyBrowser) {
@@ -363,21 +446,41 @@ export function evaluateRiskAndDecision(params: {
   }
 
   const riskScore = Math.max(4, Math.min(99, Math.round(baseCourierScore)));
-  const riskLevel: RiskSeverity = riskScore >= 70 ? 'HIGH' : riskScore >= 42 ? 'MEDIUM' : 'LOW';
+  const riskLevel: RiskSeverity =
+    riskScore >= highScoreThreshold
+      ? 'HIGH'
+      : riskScore >= medScoreThreshold
+        ? 'MEDIUM'
+        : 'LOW';
 
-  // Policy: never auto-block on VPN, incognito, shared IP, or single weak signal alone;
-  // Require multiple independent signals or strong confirmed courier evidence.
-  let decision: FraudDecision = 'allow';
-  if (dataStatus === 'unverified') {
+  // Policy: honor store thresholds + frequency limit + gibberish filter + VPN action + shared network blacklist;
+  // never auto-block when all courier providers failed unless frequency/gibberish hard-blocked.
+  let decision: FraudDecision = lowAction;
+  if (!shieldEnabled) {
+    decision = 'allow';
+  } else if (signalInput.frequencyLimitExceeded || signalInput.gibberishReason) {
+    decision = 'block';
+  } else if (dataStatus === 'unverified') {
     decision = 'review';
   } else if (
-    (strongSignals >= 2 && confidence >= 0.45) ||
-    (effectiveOrders >= 4 && consolidated.successRate < 40 && strongSignals >= 1) ||
-    (strongSignals >= 1 && mediumSignals >= 2 && riskScore >= 75)
+    (autoBlockBelow && effectiveOrders >= 2 && consolidated.successRate < minSafe) ||
+    (effectiveOrders >= 3 && consolidated.successRate < Math.max(25, minSafe - 25) && strongSignals >= 1) ||
+    (useSharedNetwork && blockedOtherStores >= 2) ||
+    (strongSignals >= 2 && confidence >= 0.4) ||
+    (strongSignals >= 1 && mediumSignals >= 2 && riskScore >= highScoreThreshold)
   ) {
+    decision = highAction;
+  } else if (vpnEnabled && signalInput.vpnProxy === 'detected' && vpnAction === 'block' && riskScore >= medScoreThreshold) {
     decision = 'block';
-  } else if (strongSignals >= 1 || mediumSignals >= 2 || riskScore >= 48 || dataStatus === 'degraded') {
-    decision = 'review';
+  } else if (
+    (vpnEnabled && signalInput.vpnProxy === 'detected') ||
+    (effectiveOrders >= 2 && consolidated.successRate < minSafe) ||
+    strongSignals >= 1 ||
+    mediumSignals >= 2 ||
+    riskScore >= medScoreThreshold ||
+    dataStatus === 'degraded'
+  ) {
+    decision = medAction;
   }
 
   return {

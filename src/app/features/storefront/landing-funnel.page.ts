@@ -18,11 +18,18 @@ import {
   StoreProduct,
   Tenant,
   computeFraudTokenHash,
+  deterministicMetaEventId,
   normalizeBdPhone,
 } from '../../core/models/saas.models';
 import { FontEngineService } from '../../core/services/font-engine.service';
 import { SaasStoreService } from '../../core/services/saas-store.service';
 import { ToastService } from '../../core/services/toast.service';
+import { collectCheckoutClientSignals } from '../../core/utils/fraud-client-signals';
+import {
+  captureBrowserPixelSignals,
+  ensureMetaPixelLoaded,
+  fireCheckoutPixelOutcome,
+} from '../../core/utils/meta-pixel-browser';
 import {
   CheckoutEnabledChannel,
   CheckoutGuardModalState,
@@ -226,7 +233,7 @@ const FALLBACK_FUNNEL_IMG = '/src/assets/images/product_leather_bag_179504250776
                       />
                     </label>
                     @if (shieldBlockReason(); as shieldMsg) {
-                      <p class="mt-1.5 rounded-lg border border-red-200 bg-red-50 p-2.5 text-[11px] font-medium text-red-700">
+                      <p class="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
                         {{ shieldMsg }}
                       </p>
                     } @else if (codRestrictedDueToRisk()) {
@@ -400,6 +407,13 @@ export class LandingFunnelPage {
   readonly submitting = signal(false);
   readonly confirmedOrderNumber = signal<string | null>(null);
   readonly liveFraudResult = signal<FraudCheckResult | null>(null);
+  readonly precheckGuard = signal<{
+    phone: string;
+    decision: 'allow' | 'review' | 'block';
+    riskBand?: 'LOW' | 'MEDIUM' | 'HIGH';
+    requirePartialAdvanceOnRisk?: boolean;
+  } | null>(null);
+  private phoneCheckAbort: AbortController | null = null;
   readonly clientHashes = signal<{ ipHash: string; deviceHash: string | null; phoneHash: string | null } | null>(null);
   readonly shieldBlockReason = signal<string | null>(null);
   readonly heroBroken = signal(false);
@@ -459,15 +473,24 @@ export class LandingFunnelPage {
 
   readonly requiresAdvanceDueToRisk = computed(() => {
     const t = this.tenant();
+    const guard = this.precheckGuard();
+    if (guard?.requirePartialAdvanceOnRisk) {
+      return guard.decision !== 'allow' || guard.riskBand === 'HIGH';
+    }
+    if (!t || !t.paymentMethodsPublic?.advanceDeliveryOnlyOnHighRisk) return false;
+    if (guard) return guard.decision !== 'allow' || guard.riskBand === 'HIGH';
     const fr = this.liveFraudResult();
-    if (!t || !fr) return false;
-    return Boolean(t.paymentMethodsPublic?.advanceDeliveryOnlyOnHighRisk && fr.successRate < (t.fraudPublicConfig?.minSafeSuccessRate ?? 65));
+    if (!fr) return false;
+    return fr.successRate < (t.fraudPublicConfig?.minSafeSuccessRate ?? 65);
   });
 
   readonly codRestrictedDueToRisk = computed(() => {
     const t = this.tenant();
+    if (!t || !t.fraudPublicConfig?.blockHighRiskCod) return false;
+    const guard = this.precheckGuard();
+    if (guard) return guard.decision === 'block';
     const fr = this.liveFraudResult();
-    if (!t || !fr || !t.fraudPublicConfig?.blockHighRiskCod) return false;
+    if (!fr) return false;
     const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
     return fr.successRate < holdBelow;
   });
@@ -481,13 +504,25 @@ export class LandingFunnelPage {
       }
     });
 
+    effect(() => {
+      const pixelId = this.tenant()?.pixelPublicConfig?.pixelId;
+      if (pixelId) {
+        ensureMetaPixelLoaded(pixelId);
+      }
+    });
+
     this.orderForm.controls.customerPhone.valueChanges
-      .pipe(debounceTime(500), distinctUntilChanged())
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged((a, b) => normalizeBdPhone(a) === normalizeBdPhone(b)),
+      )
       .subscribe((raw) => {
         this.verifiedCheckoutProof.set(null);
         const phone = normalizeBdPhone(raw);
         if (phone.length === 11 && phone.startsWith('01')) {
           void this.checkPhone(phone);
+        } else {
+          this.precheckGuard.set(null);
         }
       });
   }
@@ -567,7 +602,11 @@ export class LandingFunnelPage {
     }
   }
 
-  private evaluateShieldBlock(t: Tenant, phone: string, paymentMethod: PaymentMethod): string | null {
+  private evaluateShieldBlock(
+    t: Tenant,
+    phone: string,
+    paymentMethod: PaymentMethod,
+  ): { kind: 'BLACKLIST' | 'COOLDOWN' | 'COD_RISK'; message: string } | null {
     const blocked = new Set(t.fraudPublicConfig?.blockedHashes ?? []);
     const hashes = this.clientHashes();
     const deviceToken = this.getOrCreateDeviceToken();
@@ -578,9 +617,10 @@ export class LandingFunnelPage {
     ].filter((x): x is string => Boolean(x));
 
     if (candidateHashes.some((h) => blocked.has(h))) {
-      return this.isBn()
-        ? 'নিরাপত্তা শিল্ড: এই নম্বর, ডিভাইস বা নেটওয়ার্ক থেকে অর্ডার সীমাবদ্ধ করা হয়েছে।'
-        : 'Fraud Shield: Orders from this phone, device, or IP are temporarily restricted.';
+      return {
+        kind: 'BLACKLIST',
+        message: 'FRAUD_SHIELD_WHATSAPP_REDIRECT',
+      };
     }
 
     const cooldownMins = t.fraudPublicConfig?.duplicateCooldownMinutes ?? 0;
@@ -589,42 +629,149 @@ export class LandingFunnelPage {
       if (lastRaw) {
         const diffMs = Date.now() - Number(lastRaw);
         if (Number.isFinite(diffMs) && diffMs >= 0 && diffMs < cooldownMins * 60_000) {
-          return this.isBn()
-            ? `ডুপ্লিকেট সুরক্ষা: একই নম্বরে অনুগ্রহ করে ${cooldownMins} মিনিট পর আবার অর্ডার করুন।`
-            : `Duplicate Protection: Please wait ${cooldownMins} minutes before placing another order with this number.`;
+          return {
+            kind: 'COOLDOWN',
+            message: this.isBn()
+              ? `ডুপ্লিকেট সুরক্ষা: একই নম্বরে অনুগ্রহ করে ${cooldownMins} মিনিট পর আবার অর্ডার করুন।`
+              : `Duplicate Protection: Please wait ${cooldownMins} minutes before placing another order with this number.`,
+          };
         }
       }
     }
 
-    const fr = this.liveFraudResult();
-    if (t.fraudPublicConfig?.blockHighRiskCod && paymentMethod === 'COD' && fr) {
+    const guard = this.precheckGuard();
+    if (t.fraudPublicConfig?.blockHighRiskCod && paymentMethod === 'COD') {
+      if (guard && guard.phone === phone && guard.decision === 'block') {
+        return {
+          kind: 'COD_RISK',
+          message: this.isBn()
+            ? 'এই নম্বরে ক্যাশ অন ডেলিভারি সীমাবদ্ধ রয়েছে। অনুগ্রহ করে অনলাইন পেমেন্ট নির্বাচন করুন অথবা সরাসরি হোয়াটসঅ্যাপে অর্ডার করুন।'
+            : 'Cash on Delivery is unavailable for this request. Please choose online payment or order via WhatsApp.',
+        };
+      }
+      const fr = this.liveFraudResult();
       const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
-      if (fr.successRate < holdBelow) {
-        return this.isBn()
-          ? 'উচ্চ রিটার্ন ঝুঁকির কারণে এই নম্বরে COD বন্ধ রয়েছে। অনুগ্রহ করে bKash বা Nagad সিলেক্ট করুন।'
-          : 'High Return Risk: Cash on Delivery is blocked for this number. Please select bKash or Nagad.';
+      if (fr && fr.successRate < holdBelow) {
+        return {
+          kind: 'COD_RISK',
+          message: this.isBn()
+            ? 'এই নম্বরে ক্যাশ অন ডেলিভারি সীমাবদ্ধ রয়েছে। অনুগ্রহ করে অনলাইন পেমেন্ট নির্বাচন করুন অথবা সরাসরি হোয়াটসঅ্যাপে অর্ডার করুন।'
+            : 'Cash on Delivery is unavailable for this request. Please choose online payment or order via WhatsApp.',
+        };
       }
     }
 
     return null;
   }
 
+  private openPoliteWhatsappBlockModal(
+    t: Tenant,
+    phone: string,
+    customerName = '',
+    customerAddress = '',
+    maskedPhone?: string,
+  ): void {
+    const lp = this.landingPage();
+    const cartSummary = lp ? `${lp.productName || lp.title} ×${this.qty()}` : '';
+    const grandTotal = this.unitOfferPrice() * this.qty() + this.deliveryCharge();
+    this.checkoutGuardModal.set({
+      mode: 'block',
+      phone,
+      maskedPhone: maskedPhone || phone,
+      tenantId: t.id,
+      storeName: t.name,
+      whatsappNumber:
+        t.fraudPublicConfig?.fraudBlockWhatsappNumber?.trim() ||
+        t.chatWidgetConfig?.whatsappNumber?.trim(),
+      fallbackPhone: t.orderSettings?.shopProfile?.phoneNumber?.trim(),
+      blockMessage: t.fraudPublicConfig?.fraudBlockPopupMessage?.trim(),
+      customerName: customerName.trim(),
+      customerAddress: customerAddress.trim(),
+      cartSummary,
+      grandTotal,
+      enabledChannels: [],
+      preferredChannel: 'whatsapp',
+      enableManualFallback: true,
+    });
+
+    if (t.orderSettings?.notificationPrefs?.notifyOnFraudBlock !== false) {
+      const alertId = `notif_fraud_${Date.now()}`;
+      void this.fb
+        .setDocData(
+          `tenants/${t.id}/notifications`,
+          alertId,
+          {
+            id: alertId,
+            tenantId: t.id,
+            ownerUid: t.ownerUid,
+            staffUids: t.staffUids ?? [t.ownerUid],
+            type: 'FRAUD_ALERT',
+            title: `Blocked Funnel Checkout (${maskedPhone || phone})`,
+            body: `${customerName.trim() || 'Customer'} was redirected to WhatsApp (${cartSummary || lp?.slug || 'Funnel'}).`,
+            isRead: false,
+            createdAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        )
+        .catch(() => undefined);
+    }
+  }
+
   private async checkPhone(phone: string): Promise<void> {
     const t = this.tenant();
     if (!t) return;
-    await this.refreshClientFingerprint(phone);
-    if (t.fraudPublicConfig?.autoCheckOnCheckout) {
+    this.phoneCheckAbort?.abort();
+    const controller = new AbortController();
+    this.phoneCheckAbort = controller;
+
+    const deviceToken = this.getOrCreateDeviceToken();
+    const [, clientSignals] = await Promise.all([
+      this.refreshClientFingerprint(phone),
+      collectCheckoutClientSignals(deviceToken),
+    ]);
+    if (controller.signal.aborted) return;
+
+    if (t.fraudPublicConfig?.autoCheckOnCheckout !== false) {
       try {
-        const res = await firstValueFrom(
-          this.http.post<FraudCheckResult>('/api/v1/storefront/fraud-check', { phone }),
-        );
-        this.liveFraudResult.set(res);
+        const resp = await fetch('/api/v1/fraud/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            phone,
+            tenantId: t.id,
+            mode: 'checkout',
+            checkType: 'checkout',
+            deviceProviderId: clientSignals.deviceProviderId,
+            browserSignalId: clientSignals.browserSignalId,
+            bot: clientSignals.bot,
+            incognito: clientSignals.incognito,
+            privacyBrowser: clientSignals.privacyBrowser,
+          }),
+        });
+        if (resp.ok) {
+          const guard = (await resp.json()) as {
+            decision?: 'allow' | 'review' | 'block';
+            riskBand?: 'LOW' | 'MEDIUM' | 'HIGH';
+            requirePartialAdvanceOnRisk?: boolean;
+          };
+          if (guard.decision) {
+            this.precheckGuard.set({
+              phone,
+              decision: guard.decision,
+              riskBand: guard.riskBand,
+              requirePartialAdvanceOnRisk: guard.requirePartialAdvanceOnRisk,
+            });
+          }
+        }
       } catch {
-        // Non-blocking
+        // Non-blocking background pre-fetch (including AbortError)
       }
     }
+    if (controller.signal.aborted) return;
+    const shieldCheck = this.evaluateShieldBlock(t, phone, this.orderForm.getRawValue().paymentMethod);
     this.shieldBlockReason.set(
-      this.evaluateShieldBlock(t, phone, this.orderForm.getRawValue().paymentMethod),
+      shieldCheck && shieldCheck.kind !== 'BLACKLIST' ? shieldCheck.message : null,
     );
   }
 
@@ -653,22 +800,29 @@ export class LandingFunnelPage {
     this.submitting.set(true);
     try {
       await this.refreshClientFingerprint(phone);
-      const shieldReason = this.evaluateShieldBlock(t, phone, v.paymentMethod);
-      this.shieldBlockReason.set(shieldReason);
-      if (shieldReason) {
-        this.toast.show(
-          this.isBn() ? 'অর্ডার সুরক্ষিত ব্লক' : 'Order Blocked by Shield',
-          shieldReason,
-          'danger',
-        );
+      const shieldCheck = this.evaluateShieldBlock(t, phone, v.paymentMethod);
+      if (shieldCheck) {
+        if (shieldCheck.kind === 'COOLDOWN') {
+          this.shieldBlockReason.set(shieldCheck.message);
+          this.toast.show(
+            this.isBn() ? 'কিছুক্ষণ অপেক্ষা করুন' : 'Please wait a moment',
+            shieldCheck.message,
+            'warning',
+          );
+          return;
+        }
+        this.shieldBlockReason.set(null);
+        this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress);
         return;
       }
+      this.shieldBlockReason.set(null);
 
       const deviceToken = this.getOrCreateDeviceToken();
+      const clientSignals = await collectCheckoutClientSignals(deviceToken);
       const proofToken = this.verifiedCheckoutProof();
       let orderHoldStatus: 'PENDING' | 'HOLD' = 'PENDING';
 
-      // Final server-side fraud check before order confirmation
+      // Final server-side fraud check before order confirmation (hits pre-warmed cache in <50ms)
       try {
         const guardResp = await fetch('/api/v1/fraud/check', {
           method: 'POST',
@@ -678,31 +832,37 @@ export class LandingFunnelPage {
             tenantId: t.id,
             mode: 'checkout',
             checkType: 'order_confirm',
-            deviceProviderId: deviceToken,
+            customerName: v.customerName.trim().slice(0, 100),
+            customerAddress: v.customerAddress.trim().slice(0, 300),
+            deviceProviderId: clientSignals.deviceProviderId,
+            browserSignalId: clientSignals.browserSignalId,
+            bot: clientSignals.bot,
+            incognito: clientSignals.incognito,
+            privacyBrowser: clientSignals.privacyBrowser,
             ...(proofToken ? { verificationProof: proofToken } : {}),
           }),
         });
         if (guardResp.ok) {
           const guard = (await guardResp.json()) as {
             decision?: 'allow' | 'review' | 'block';
+            riskBand?: 'LOW' | 'MEDIUM' | 'HIGH';
+            requirePartialAdvanceOnRisk?: boolean;
             maskedPhone?: string;
             requiresVerification?: boolean;
             enabledChannels?: CheckoutEnabledChannel[];
             preferredChannel?: 'sms' | 'whatsapp' | 'email';
             enableManualFallback?: boolean;
           };
-          if (guard.decision === 'block') {
-            this.checkoutGuardModal.set({
-              mode: 'block',
+          if (guard.decision) {
+            this.precheckGuard.set({
               phone,
-              maskedPhone: guard.maskedPhone || phone,
-              tenantId: t.id,
-              storeName: t.name,
-              whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
-              enabledChannels: [],
-              preferredChannel: 'whatsapp',
-              enableManualFallback: true,
+              decision: guard.decision,
+              riskBand: guard.riskBand,
+              requirePartialAdvanceOnRisk: guard.requirePartialAdvanceOnRisk,
             });
+          }
+          if (guard.decision === 'block') {
+            this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress, guard.maskedPhone);
             return;
           }
           if (guard.decision === 'review' && guard.requiresVerification && !proofToken) {
@@ -714,7 +874,9 @@ export class LandingFunnelPage {
                 maskedPhone: guard.maskedPhone || phone,
                 tenantId: t.id,
                 storeName: t.name,
-                whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
+                whatsappNumber:
+                  t.fraudPublicConfig?.fraudBlockWhatsappNumber?.trim() ||
+                  t.chatWidgetConfig?.whatsappNumber,
                 enabledChannels: channels,
                 preferredChannel: guard.preferredChannel ?? 'whatsapp',
                 enableManualFallback: guard.enableManualFallback !== false,
@@ -722,17 +884,7 @@ export class LandingFunnelPage {
               return;
             }
             if (guard.enableManualFallback === false) {
-              this.checkoutGuardModal.set({
-                mode: 'block',
-                phone,
-                maskedPhone: guard.maskedPhone || phone,
-                tenantId: t.id,
-                storeName: t.name,
-                whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
-                enabledChannels: [],
-                preferredChannel: 'whatsapp',
-                enableManualFallback: true,
-              });
+              this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress, guard.maskedPhone);
               return;
             }
             orderHoldStatus = 'HOLD';
@@ -763,6 +915,11 @@ export class LandingFunnelPage {
       const delCharge = this.deliveryCharge();
       const grandTotal = unitSale * q + delCharge;
       const fr = this.liveFraudResult();
+      const pixelSignals = captureBrowserPixelSignals();
+      const eventTimeIso = new Date().toISOString();
+      const isolationEnabled = t.pixelPublicConfig?.isolateModeEnabled ?? true;
+      const delayCapiUntil = t.pixelPublicConfig?.delayCapiUntil ?? 'order_confirm';
+      const metaEventId = deterministicMetaEventId(t.id, ordId);
 
       await this.fb.setDocData(
         `tenants/${t.id}/orders`,
@@ -792,12 +949,26 @@ export class LandingFunnelPage {
           orderStatus: orderHoldStatus,
           isRead: false,
           isPreOrder: false,
+          ...(pixelSignals.fbp ? { fbp: pixelSignals.fbp } : {}),
+          ...(pixelSignals.fbc ? { fbc: pixelSignals.fbc } : {}),
           note: `Landing Page Funnel: ${lp.slug}`,
           createdAt: this.fb.serverTime(),
           updatedAt: this.fb.serverTime(),
         },
         OperationType.CREATE,
       );
+      void fetch('/api/v1/fraud/alerts/checkout-event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: t.id,
+          kind: 'new_order',
+          orderNumber: ordNum,
+          phone,
+          customerName: v.customerName.trim().slice(0, 80),
+          total: grandTotal,
+        }),
+      }).catch(() => undefined);
 
       await this.fb.setDocData(
         `tenants/${t.id}/pixelIsolateEvents`,
@@ -811,15 +982,61 @@ export class LandingFunnelPage {
           orderNumber: ordNum,
           pixelId: t.pixelPublicConfig?.pixelId || '',
           eventName: 'Purchase',
+          eventId: metaEventId,
           eventValue: grandTotal,
           currency: 'BDT',
-          status: 'HELD',
-          lastResponse: `Held by Meta Pixel Isolate (Landing Page: ${lp.slug}) until Delivered.`,
+          status: isolationEnabled ? 'held' : 'queued',
+          isolationEnabled,
+          delayCapiUntil,
+          customerName: v.customerName.trim().slice(0, 80),
+          customerPhone: phone,
+          ...(pixelSignals.fbp ? { fbp: pixelSignals.fbp } : {}),
+          ...(pixelSignals.fbc ? { fbc: pixelSignals.fbc } : {}),
+          ...(pixelSignals.userAgent ? { clientUserAgent: pixelSignals.userAgent.slice(0, 390) } : {}),
+          ...(pixelSignals.eventSourceUrl ? { eventSourceUrl: pixelSignals.eventSourceUrl.slice(0, 490) } : {}),
+          eventTime: eventTimeIso,
+          retryCount: 0,
+          dispatchAttempts: [],
+          lastResponse: isolationEnabled
+            ? `Held by Meta Pixel Isolate (Funnel: ${lp.slug}) until ${delayCapiUntil === 'delivery_confirm' ? 'Delivery Confirmed' : 'Order Confirmed'}.`
+            : `Direct mode funnel order (${lp.slug}) — dispatching CAPI immediately.`,
           createdAt: this.fb.serverTime(),
           updatedAt: this.fb.serverTime(),
         },
         OperationType.CREATE,
       );
+
+      void fetch(`/api/v1/pixel/orders/${encodeURIComponent(ordId)}/hold`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: t.id,
+          orderNumber: ordNum,
+          value: grandTotal,
+          currency: 'BDT',
+          phone,
+          customerName: v.customerName.trim().slice(0, 80),
+          fbp: pixelSignals.fbp,
+          fbc: pixelSignals.fbc,
+          userAgent: pixelSignals.userAgent,
+          eventSourceUrl: pixelSignals.eventSourceUrl,
+          eventTime: eventTimeIso,
+          pixelId: t.pixelPublicConfig?.pixelId || '',
+          isolationEnabled,
+          delayCapiUntil,
+        }),
+      }).catch(() => undefined);
+
+      fireCheckoutPixelOutcome({
+        pixelId: t.pixelPublicConfig?.pixelId,
+        isolationEnabled,
+        orderId: ordId,
+        orderNumber: ordNum,
+        value: grandTotal,
+        currency: 'BDT',
+        paymentMethod: v.paymentMethod,
+        eventId: metaEventId,
+      });
 
       const notifId = `notif_${Date.now()}`;
       await this.fb.setDocData(

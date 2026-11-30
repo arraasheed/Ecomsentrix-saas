@@ -1,390 +1,347 @@
-import { DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
-import { RouterLink } from '@angular/router';
-import { FirebaseService, OperationType } from '../../../core/firebase/firebase.service';
+import { isPlatformBrowser } from '@angular/common';
 import {
-  BlockSlot,
-  StoreThemeConfig,
-  ThemeBlock,
-  ThemeTemplate,
-  sanitizeId,
-} from '../../../core/models/saas.models';
+  AfterViewInit,
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  OnDestroy,
+  PLATFORM_ID,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { FormBuilder } from '@angular/forms';
+import { MatIconModule } from '@angular/material/icon';
+import { FirebaseService, OperationType } from '../../../core/firebase/firebase.service';
+import { StoreThemeConfig, sanitizeId } from '../../../core/models/saas.models';
+import {
+  StorefrontPageView,
+  TEMPLATE_CATALOG_CARDS,
+  TemplateCatalogCard,
+  ThemeBuilderConfig,
+  mergeBuilderConfig,
+} from '../../../core/models/theme-builder.models';
 import { AdminI18nService } from '../../../core/services/admin-i18n.service';
 import { FontEngineService, PRESET_FONTS } from '../../../core/services/font-engine.service';
 import { DEFAULT_THEME_CONFIG, SaasStoreService } from '../../../core/services/saas-store.service';
 import { ToastService } from '../../../core/services/toast.service';
+import { SentrixCommerceStorefront } from '../../storefront/sentrix-commerce/sentrix-commerce-storefront';
 import { TenantAdminService } from '../services/tenant-admin.service';
+import {
+  PREVIEW_FALLBACK_CATEGORIES,
+  PREVIEW_FALLBACK_PRODUCTS,
+  ThemeCustomizerShell,
+} from './theme-builder/theme-customizer-shell';
+
+type CardPreviewView = 'home' | 'category' | 'product';
 
 @Component({
   selector: 'app-admin-theme-builder-page',
-  imports: [ReactiveFormsModule, RouterLink, MatIconModule, DecimalPipe],
+  imports: [MatIconModule, ThemeCustomizerShell, SentrixCommerceStorefront],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="space-y-6">
-      <!-- Top Studio Header -->
-      <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5">
-        <h1 class="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">{{ i18n.bi('Theme Studio', 'থিম স্টুডিও') }}</h1>
-
-        <div class="flex flex-wrap items-center gap-2">
-          @if (saas.activeTenant(); as tenant) {
-            <a
-              [routerLink]="['/store', tenant.slug]"
-              [queryParams]="previewQueryParams()"
-              class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-900 hover:bg-zinc-100 whitespace-nowrap"
-            >
-              <mat-icon class="!text-[16px] !w-4 !h-4">visibility</mat-icon>
-              <span>{{ i18n.bi('Preview Live Draft', 'লাইভ ড্রাফট প্রিভিউ') }}</span>
-            </a>
-
-            @if (hasLockedSelection()) {
-              <button
-                type="button"
-                (click)="openUnlockFirstLocked()"
-                class="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-700 whitespace-nowrap"
-              >
-                <mat-icon class="!text-[16px] !w-4 !h-4">lock_open</mat-icon>
-                <span>{{ i18n.bi('Unlock Selected Pro Blocks', 'নির্বাচিত প্রো ব্লক আনলক') }}</span>
-              </button>
-            } @else {
-              <button
-                type="button"
-                (click)="savePublishedLayout()"
-                [disabled]="saving()"
-                class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
-              >
-                <mat-icon class="!text-[16px] !w-4 !h-4">publish</mat-icon>
-                <span>{{ saving() ? i18n.bi('Publishing...', 'পাবলিশ হচ্ছে...') : i18n.bi('Publish Layout & Fonts', 'লেআউট ও ফন্ট পাবলিশ করুন') }}</span>
-              </button>
-            }
-          }
-        </div>
-      </div>
-
-      <!-- Ready-Made Theme Presets -->
-      <div class="rounded-xl border border-zinc-200 bg-white p-5">
-        <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.bi('Ready-Made Themes', 'রেডি-মেড থিমসমূহ') }}</h2>
-        <div class="mt-4 grid gap-4 md:grid-cols-2">
-          @for (theme of saas.themes(); track theme.id) {
-            @let themeUnlocked = isThemeUnlocked(theme);
+    <div class="space-y-4">
+      <!-- ==================== 8 READY-MADE TEMPLATES GRID (2-COL MOBILE · 4-COL DESKTOP) ==================== -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        @for (tpl of templates; track tpl.id) {
+          @let isActive = tpl.available && builderDraft().templateId === tpl.id;
+          @let accent = isActive ? activePrimaryColor() : tpl.primaryPreviewColor;
+          <article
+            class="group flex flex-col overflow-hidden rounded-2xl border bg-white dark:bg-[#11141C] transition-all hover:shadow-md"
+            [class]="
+              isActive
+                ? 'border-[#F37700] ring-2 ring-[#F37700]/20'
+                : 'border-slate-200/80 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+            "
+          >
+            <!-- ==================== TALL AUTHENTIC MINIATURE STOREFRONT PREVIEW ==================== -->
             <div
-              class="rounded-xl border p-4 transition-colors hover:border-zinc-300"
-              [class]="draft().activeThemeId === theme.id ? 'border-zinc-950 bg-zinc-50' : 'border-zinc-200'"
+              class="relative aspect-[4/4.35] w-full overflow-hidden flex flex-col select-none"
+              [style.background-color]="tpl.surfacePreviewColor"
             >
-              <div class="flex items-start justify-between gap-3">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span
-                      class="inline-block h-3 w-3 rounded-sm border border-black/15 shrink-0"
-                      [style.background-color]="theme.accentColor || '#18181b'"
-                    ></span>
-                    <h3 class="text-sm font-semibold text-zinc-950">{{ theme.name }}</h3>
-                  </div>
-                  <p class="mt-1 text-xs text-zinc-600">{{ theme.description }}</p>
-                  <p class="mt-2 font-mono text-[10px] text-zinc-400">
-                    {{ theme.headerBlockId }} · {{ theme.sliderBlockId }} · {{ theme.productCardBlockId }}
-                  </p>
+              <!-- Top Browser Chrome Strip -->
+              <div class="flex items-center justify-between gap-1 bg-white/95 dark:bg-[#151923] px-2 py-1.5 border-b border-slate-200/80 dark:border-white/10 shrink-0">
+                <div class="flex items-center gap-1">
+                  <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span>
+                  <span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
                 </div>
-                @if (themeUnlocked) {
-                  <span class="text-[11px] font-semibold text-emerald-700 shrink-0">{{ i18n.bi('Unlocked', 'আনলকড') }}</span>
+
+                @if (tpl.available) {
+                  <!-- Interactive 3-View Switcher on Sentrix Commerce (Home | Category | Product) -->
+                  <div class="flex items-center rounded-md bg-slate-100 dark:bg-white/[0.08] p-0.5 text-[8.5px] sm:text-[9px] font-bold">
+                    <button
+                      type="button"
+                      (click)="sentrixPreviewTab.set('home')"
+                      class="rounded px-1.5 py-0.5 transition-colors"
+                      [class]="sentrixPreviewTab() === 'home' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs' : 'text-slate-500 dark:text-slate-300'"
+                    >
+                      Home
+                    </button>
+                    <button
+                      type="button"
+                      (click)="sentrixPreviewTab.set('category')"
+                      class="rounded px-1.5 py-0.5 transition-colors"
+                      [class]="sentrixPreviewTab() === 'category' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs' : 'text-slate-500 dark:text-slate-300'"
+                    >
+                      Shop
+                    </button>
+                    <button
+                      type="button"
+                      (click)="sentrixPreviewTab.set('product')"
+                      class="rounded px-1.5 py-0.5 transition-colors"
+                      [class]="sentrixPreviewTab() === 'product' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs' : 'text-slate-500 dark:text-slate-300'"
+                    >
+                      Item
+                    </button>
+                  </div>
                 } @else {
-                  <span class="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-amber-700 tabular-nums shrink-0">
-                    <mat-icon class="!text-[14px] !w-3.5 !h-3.5">lock</mat-icon>
-                    <span>৳{{ theme.unlockPriceBdt | number }}</span>
+                  <span class="inline-flex items-center gap-0.5 rounded bg-slate-100 dark:bg-white/[0.08] px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">
+                    {{ i18n.bi('Soon', 'শীঘ্রই') }}
                   </span>
                 }
               </div>
 
-              <div class="mt-4 flex flex-wrap items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  (click)="applyThemePreset(theme)"
-                  class="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-800 hover:bg-zinc-100"
+              <!-- Miniature Storefront Viewport Body -->
+              @if (tpl.available) {
+                <!-- ===== SENTRIX COMMERCE: REAL FULL-PAGE SCALED LIVE PREVIEW (HOME | SHOP | ITEM) ===== -->
+                <div
+                  #sentrixMiniViewport
+                  class="relative flex-1 w-full overflow-hidden bg-white dark:bg-[#0B0D13] pointer-events-none select-none"
                 >
-                  {{ i18n.bi('Load Into Draft Preview', 'ড্রাফট প্রিভিউতে লোড করুন') }}
-                </button>
-                @if (!themeUnlocked) {
-                  <button
-                    type="button"
-                    (click)="openThemeUnlockModal(theme)"
-                    class="rounded-lg bg-zinc-950 px-3 py-1.5 font-medium text-white hover:bg-zinc-800"
+                  <div
+                    class="absolute top-0 left-0 origin-top-left"
+                    [style.width.px]="1280"
+                    [style.transform]="'scale(' + miniPreviewScale() + ')'"
                   >
-                    {{ i18n.bi('Unlock Theme', 'থিম আনলক করুন') }}
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
-      </div>
-
-      <!-- 5-Slot Plug & Play Section Composer -->
-      <div class="rounded-xl border border-zinc-200 bg-white p-5 space-y-5">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.bi('Plug & Play Slot Blocks', 'প্লাগ অ্যান্ড প্লে স্লট ব্লকসমূহ') }}</h2>
-            <p class="text-xs text-zinc-500">{{ i18n.bi('Pick any variant per slot. Locked Pro blocks can still be tested in Live Draft Preview.', 'প্রতিটি স্লটের জন্য পছন্দমতো ব্লক বেছে নিন।') }}</p>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            @for (slot of slots; track slot.key) {
-              <button
-                type="button"
-                (click)="activeSlot.set(slot.key)"
-                class="rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap"
-                [class]="
-                  activeSlot() === slot.key
-                    ? 'border-zinc-950 bg-zinc-950 text-white'
-                    : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100'
-                "
-              >
-                {{ i18n.bi(slot.label, slot.labelBn) }}
-              </button>
-            }
-          </div>
-        </div>
-
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          @for (block of slotBlocks(); track block.id) {
-            @let unlocked = isBlockUnlocked(block);
-            @let selected = isBlockSelected(block);
-            <div
-              class="flex flex-col justify-between rounded-xl border p-4 text-xs transition-colors hover:border-zinc-300"
-              [class]="selected ? 'border-zinc-950 bg-zinc-50' : 'border-zinc-200 bg-white'"
-            >
-              <div>
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-mono text-[10px] text-zinc-500">{{ block.variantKey }}</span>
-                  @if (unlocked) {
-                    <span class="text-[11px] font-semibold text-emerald-700">{{ i18n.bi('Available', 'চালু') }}</span>
-                  } @else {
-                    <span class="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-amber-700 tabular-nums">
-                      <mat-icon class="!text-[13px] !w-3.5 !h-3.5">lock</mat-icon>
-                      <span>৳{{ block.unlockPriceBdt | number }}</span>
-                    </span>
-                  }
+                    <app-sentrix-commerce-storefront
+                      [tenant]="saas.activeTenant()"
+                      [storeSlug]="saas.activeTenant()?.slug || 'sentrix-commerce'"
+                      [builderConfig]="builderDraft()"
+                      [previewMode]="false"
+                      [miniaturePreview]="true"
+                      [previewViewport]="'desktop'"
+                      [externalPage]="sentrixPreviewPage()"
+                      [categories]="previewCategories()"
+                      [products]="previewProducts()"
+                      [offers]="[]"
+                      [reviews]="[]"
+                      [cart]="[]"
+                      [cartCount]="0"
+                      [cartSubtotal]="0"
+                      [deliveryCharge]="60"
+                      [discountAmount]="0"
+                      [grandTotal]="0"
+                      [checkoutForm]="previewCheckoutForm"
+                      [isBn]="builderDraft().themeSettings.storeSettings.defaultLanguage === 'BN'"
+                    />
+                  </div>
                 </div>
-                <h3 class="mt-2 font-semibold text-zinc-950">{{ block.name }}</h3>
-                <p class="mt-1 text-zinc-600">{{ block.description }}</p>
+              } @else {
+                <!-- ===== COMING SOON NICHE MINIATURE STOREFRONT PREVIEW ===== -->
+                <div class="relative flex-1 flex flex-col bg-white dark:bg-[#0E1118] p-2 gap-1.5 overflow-hidden">
+                  <!-- Mini Niche Header -->
+                  <div class="flex items-center justify-between gap-1">
+                    <div class="flex items-center gap-1 min-w-0">
+                      <span
+                        class="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded text-white"
+                        [style.background-color]="accent"
+                      >
+                        <mat-icon class="!text-[9px] !w-2.5 !h-2.5">{{ tpl.categoryIcon }}</mat-icon>
+                      </span>
+                      <span class="text-[8px] font-extrabold text-slate-800 dark:text-slate-200 truncate">
+                        {{ tpl.name }}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-0.5">
+                      <span class="h-2 w-2 rounded-full" [style.background-color]="accent"></span>
+                      <span class="h-2 w-2 rounded-full" [style.background-color]="tpl.secondaryPreviewColor"></span>
+                    </div>
+                  </div>
+
+                  <!-- Mini Framed Hero Card -->
+                  <div class="relative flex-1 min-h-0 overflow-hidden rounded-lg bg-slate-900">
+                    <img
+                      [src]="tpl.thumbnailImage"
+                      [alt]="tpl.name"
+                      class="h-full w-full object-cover opacity-90 transition-transform duration-500 group-hover:scale-105"
+                      referrerpolicy="no-referrer"
+                    />
+                    <div class="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/25 to-transparent p-2 flex flex-col justify-end">
+                      <span
+                        class="w-fit rounded px-1.5 py-0.5 text-[6.5px] font-bold uppercase tracking-wider text-white"
+                        [style.background-color]="accent"
+                      >
+                        {{ i18n.bi(tpl.categoryLabel, tpl.categoryLabelBn) }}
+                      </span>
+                      <p class="mt-0.5 text-[8.5px] font-extrabold leading-tight text-white line-clamp-1">
+                        {{ tpl.heroHeadline }}
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Mini 3-Card Product Row Skeleton -->
+                  <div class="grid grid-cols-3 gap-1">
+                    <div class="rounded-md p-1 border border-slate-100 dark:border-white/10" [style.background-color]="tpl.surfacePreviewColor">
+                      <div class="h-4 rounded bg-black/10"></div>
+                      <div class="mt-1 h-1 w-3/4 rounded bg-black/20"></div>
+                    </div>
+                    <div class="rounded-md p-1 border border-slate-100 dark:border-white/10" [style.background-color]="tpl.surfacePreviewColor">
+                      <div class="h-4 rounded bg-black/10"></div>
+                      <div class="mt-1 h-1 w-2/3 rounded bg-black/20"></div>
+                    </div>
+                    <div class="rounded-md p-1 border border-slate-100 dark:border-white/10" [style.background-color]="tpl.surfacePreviewColor">
+                      <div class="h-4 rounded bg-black/10"></div>
+                      <div class="mt-1 h-1 w-4/5 rounded bg-black/20"></div>
+                    </div>
+                  </div>
+                </div>
+              }
+            </div>
+
+            <!-- ==================== COMPACT CLEAN CARD FOOTER ==================== -->
+            <div class="flex flex-1 flex-col justify-between p-2.5 sm:p-3 gap-2.5">
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <h2 class="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-950 dark:text-white truncate">
+                      {{ i18n.bi(tpl.name, tpl.nameBn) }}
+                    </h2>
+                    @if (isActive) {
+                      <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 dark:bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/25">
+                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                        <span>{{ i18n.bi('Active', 'চালু') }}</span>
+                      </span>
+                    }
+                  </div>
+                  <span
+                    class="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-slate-100 dark:ring-white/10"
+                    [style.background-color]="accent"
+                  ></span>
+                </div>
+                <p class="text-[10.5px] sm:text-[11px] leading-snug text-slate-500 dark:text-slate-400 line-clamp-1">
+                  {{ i18n.bi(tpl.categoryLabel, tpl.categoryLabelBn) }}
+                </p>
               </div>
 
-              <div class="mt-4 flex items-center gap-2">
-                <button
-                  type="button"
-                  (click)="selectBlock(block)"
-                  class="flex-1 rounded-lg border border-zinc-200 bg-white py-1.5 font-medium text-zinc-900 hover:bg-zinc-100"
-                >
-                  {{ selected ? i18n.bi('Selected', 'নির্বাচিত') : i18n.bi('Select', 'সিলেক্ট') }}
-                </button>
-                @if (!unlocked) {
+              <!-- Compact Actions -->
+              <div class="flex items-center gap-1.5">
+                @if (tpl.available) {
+                  @if (saas.activeTenant(); as tenant) {
+                    <a
+                      [href]="'/store/' + tenant.slug"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      [attr.aria-label]="i18n.bi('Live Preview', 'লাইভ প্রিভিউ')"
+                      class="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-white/15 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5"
+                    >
+                      <mat-icon class="!text-[14px] !w-3.5 !h-3.5">visibility</mat-icon>
+                      <span class="hidden sm:inline">{{ i18n.bi('Preview', 'প্রিভিউ') }}</span>
+                    </a>
+                  }
                   <button
                     type="button"
-                    (click)="openBlockUnlockModal(block)"
-                    class="rounded-lg bg-zinc-950 px-2.5 py-1.5 font-medium text-white hover:bg-zinc-800"
+                    (click)="openCustomizer()"
+                    class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl bg-[#F37700] px-2.5 text-[11px] font-bold text-white shadow-xs hover:bg-[#dc6b00]"
                   >
-                    {{ i18n.bi('Unlock', 'আনলক') }}
+                    <mat-icon class="!text-[14px] !w-3.5 !h-3.5">tune</mat-icon>
+                    <span class="truncate">{{ i18n.bi('Customize', 'কাস্টমাইজ') }}</span>
+                  </button>
+                } @else {
+                  <button
+                    type="button"
+                    disabled
+                    class="inline-flex h-8 w-full items-center justify-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] text-[10.5px] font-semibold text-slate-400 cursor-not-allowed"
+                  >
+                    <mat-icon class="!text-[13px] !w-3.5 !h-3.5">schedule</mat-icon>
+                    <span>{{ i18n.bi('Coming Soon', 'শীঘ্রই আসছে') }}</span>
                   </button>
                 }
               </div>
             </div>
-          }
-        </div>
+          </article>
+        }
       </div>
 
-      <!-- Brand Copy, Hero & Storefront EN/BN Font Engine -->
-      <div class="grid gap-6 lg:grid-cols-2">
-        <!-- Hero & Checkout Copy -->
-        <form [formGroup]="copyForm" class="rounded-xl border border-zinc-200 bg-white p-5 space-y-4 text-xs">
-          <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.bi('Storefront Hero & Checkout Copy', 'স্টোরফ্রন্ট হিরো ও চেকআউট টেক্সট') }}</h2>
-
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="block font-medium text-zinc-700">
-              <span>{{ i18n.bi('Accent Brand Color', 'ব্র্যান্ডের মূল রঙ') }}</span>
-              <input formControlName="accentColor" type="color" class="mt-1 h-9 w-full rounded-lg border border-zinc-200 p-1" />
-            </label>
-            <label class="block font-medium text-zinc-700">
-              <span>{{ i18n.bi('Default Checkout Language', 'ডিফল্ট চেকআউট ভাষা') }}</span>
-              <select formControlName="checkoutLanguage" class="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2">
-                <option value="EN">English Checkout</option>
-                <option value="BN">বাংলা চেকআউট (Bangla)</option>
-              </select>
-            </label>
-          </div>
-
-          <label class="block font-medium text-zinc-700">
-            <span>{{ i18n.bi('Announcement Strip', 'উপরের ঘোষণা বার্তা') }}</span>
-            <input formControlName="announcementText" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2" />
-          </label>
-
-          <label class="block font-medium text-zinc-700">
-            <span>{{ i18n.bi('Hero Headline', 'হিরো শিরোনাম') }}</span>
-            <input formControlName="heroTitle" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2" />
-          </label>
-
-          <label class="block font-medium text-zinc-700">
-            <span>{{ i18n.bi('Hero Subtitle', 'হিরো সাব-টাইটেল') }}</span>
-            <textarea formControlName="heroSubtitle" rows="2" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2"></textarea>
-          </label>
-
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="block font-medium text-zinc-700">
-              <span>{{ i18n.bi('CTA Button Text', 'বাটন লেখা') }}</span>
-              <input formControlName="heroCtaText" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2" />
-            </label>
-            <label class="block font-medium text-zinc-700">
-              <span>{{ i18n.bi('Hero Banner Image URL', 'হিরো ব্যানার ছবির URL') }}</span>
-              <input formControlName="heroImageUrl" class="mt-1 w-full rounded-lg border border-zinc-200 px-3 py-2" />
-            </label>
-          </div>
-        </form>
-
-        <!-- Custom Storefront EN/BN Fonts (Includes Li Ador Noirrit & .woff2 Upload URL) -->
-        <div class="rounded-xl border border-zinc-200 bg-white p-5 space-y-4 text-xs">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-semibold text-zinc-950">{{ i18n.bi('Storefront English & Bangla Font Engine', 'স্টোরফ্রন্ট ইংরেজি ও বাংলা ফন্ট ইঞ্জিন') }}</h2>
-              <p class="text-zinc-500">{{ i18n.bi('Applies exclusively to your customer storefront', 'শুধুমাত্র আপনার কাস্টমার স্টোরফ্রন্টে কার্যকর হয়') }} (/store/{{ saas.activeTenant()?.slug }}).</p>
-            </div>
-            @if (!saas.hasFeature('custom_fonts')) {
-              <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 shrink-0">
-                <mat-icon class="!text-[14px] !w-3.5 !h-3.5">lock</mat-icon>
-                <span>{{ i18n.bi('Preview Only', 'শুধু প্রিভিউ') }}</span>
-              </span>
-            }
-          </div>
-
-          <form [formGroup]="fontForm" class="grid gap-3 sm:grid-cols-2">
-            <label class="block font-medium text-zinc-700">
-              <span>{{ i18n.bi('Storefront English Font', 'ইংরেজি ফন্ট') }}</span>
-              <select formControlName="storeFontEn" class="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2">
-                @for (f of enFonts(); track f.id) {
-                  <option [value]="f.familyName">{{ f.familyName }}</option>
-                }
-              </select>
-            </label>
-            <label class="block font-medium text-zinc-700">
-              <span>{{ i18n.bi('Storefront Bangla Font', 'বাংলা ফন্ট') }}</span>
-              <select formControlName="storeFontBn" class="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2">
-                @for (f of bnFonts(); track f.id) {
-                  <option [value]="f.familyName">{{ f.familyName }}</option>
-                }
-              </select>
-            </label>
-          </form>
-
-          <div class="border-t border-zinc-100 pt-4">
-            <h3 class="font-semibold text-zinc-900">{{ i18n.bi('Register Custom Bangla/EN Font (.woff2 / Google CSS)', 'কাস্টম বাংলা/ইংরেজি ফন্ট যুক্ত করুন (.woff2 / Google CSS)') }}</h3>
-            <form [formGroup]="customFontForm" (ngSubmit)="addStoreCustomFont()" class="mt-2.5 grid gap-2.5 sm:grid-cols-2">
-              <input formControlName="familyName" placeholder="Font Family (e.g. Li Ador Noirrit)" class="rounded-lg border border-zinc-200 px-3 py-2" />
-              <select formControlName="language" class="rounded-lg border border-zinc-200 bg-white px-3 py-2">
-                <option value="BN">Bangla (BN)</option>
-                <option value="EN">English (EN)</option>
-              </select>
-              <select formControlName="sourceType" class="rounded-lg border border-zinc-200 bg-white px-3 py-2">
-                <option value="WOFF2_URL">Custom .woff2 CDN URL</option>
-                <option value="GOOGLE">Google Fonts Stylesheet</option>
-              </select>
-              <input formControlName="fontUrl" placeholder="https://.../font.woff2" class="rounded-lg border border-zinc-200 px-3 py-2" />
-              <button
-                type="submit"
-                [disabled]="customFontForm.invalid"
-                class="sm:col-span-2 rounded-lg border border-zinc-200 bg-zinc-50 py-2 font-medium text-zinc-900 hover:bg-zinc-100"
-              >
-                {{ i18n.bi('Add Custom Font to Store Library', 'স্টোর লাইব্রেরিতে কাস্টম ফন্ট যোগ করুন') }}
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
-
-      <!-- HYBRID UNLOCK MODAL FOR THEME / BLOCK -->
-      @if (unlockTarget(); as ut) {
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button type="button" aria-label="Close modal" (click)="unlockTarget.set(null)" class="fixed inset-0 bg-black/50"></button>
-          <div role="dialog" aria-modal="true" class="relative z-10 w-full max-w-md rounded-xl border border-zinc-200 bg-white p-6 shadow-xl text-xs">
-            <h3 class="text-sm font-semibold text-zinc-950">{{ i18n.bi('Unlock', 'আনলক করুন') }} {{ ut.label }} (৳{{ ut.amount | number }})</h3>
-            <p class="mt-1 text-zinc-500">
-              {{ i18n.bi('Send Money to bKash', 'বিকাশ') }} {{ saas.platformSettings()?.manualBkashNumber || '01700-000111' }} {{ i18n.bi('or Nagad', 'অথবা নগদ') }} {{ saas.platformSettings()?.manualNagadNumber || '01800-000222' }}
-            </p>
-            <form [formGroup]="unlockForm" (ngSubmit)="submitUnlock()" class="mt-4 space-y-3">
-              <select formControlName="paymentMethod" class="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2">
-                <option value="BKASH_MANUAL">bKash Manual</option>
-                <option value="NAGAD_MANUAL">Nagad Manual</option>
-                <option value="BANK_TRANSFER">Bank Transfer</option>
-                <option value="AUTO_GATEWAY">Auto Payment</option>
-              </select>
-              <input formControlName="senderPhone" placeholder="Sender Phone (017XXXXXXXX)" class="w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono" />
-              <input formControlName="trxId" placeholder="TrxID (e.g. TX9021B)" class="w-full rounded-lg border border-zinc-200 px-3 py-2 font-mono" />
-              <button type="submit" [disabled]="unlockForm.invalid" class="w-full rounded-lg bg-zinc-950 py-2.5 font-medium text-white">
-                {{ i18n.bi('Submit Unlock Request', 'আনলক অনুরোধ পাঠান') }}
-              </button>
-            </form>
-          </div>
-        </div>
+      <!-- ==================== FULL-SCREEN LIVE THEME CUSTOMIZER (WITH BUILT-IN FONT ENGINE) ==================== -->
+      @if (customizerOpen()) {
+        <app-theme-customizer-shell
+          [tenant]="saas.activeTenant()"
+          [config]="builderDraft()"
+          [categories]="tenantAdmin.categories()"
+          [products]="tenantAdmin.products()"
+          [saveStatus]="draftSaveStatus()"
+          [publishing]="publishing()"
+          [storeFontEn]="storeFontEn()"
+          [storeFontBn]="storeFontBn()"
+          [enFonts]="enFonts()"
+          [bnFonts]="bnFonts()"
+          [savingFonts]="savingFonts()"
+          (configChange)="onDraftConfigChange($event)"
+          (fontsChange)="onCustomizerFontsChange($event)"
+          (saveFontsRequested)="saveFontsOnly()"
+          (addCustomFontRequested)="addCustomFontFromCustomizer($event)"
+          (publishRequested)="publishBuilderConfig()"
+          (discardRequested)="discardBuilderDraft()"
+          (closeRequested)="closeCustomizer()"
+        />
       }
     </div>
   `,
 })
-export class AdminThemeBuilderPage {
+export class AdminThemeBuilderPage implements AfterViewInit, OnDestroy {
   readonly saas = inject(SaasStoreService);
   readonly i18n = inject(AdminI18nService);
-  private readonly tenantAdmin = inject(TenantAdminService);
+  readonly tenantAdmin = inject(TenantAdminService);
   private readonly fbService = inject(FirebaseService);
   private readonly fonts = inject(FontEngineService);
   private readonly toast = inject(ToastService);
+  private readonly platformId = inject(PLATFORM_ID);
   private readonly formBuilder = inject(FormBuilder);
 
-  readonly activeSlot = signal<BlockSlot>('HEADER');
-  readonly draft = signal<StoreThemeConfig>({ ...DEFAULT_THEME_CONFIG });
-  readonly saving = signal(false);
-  readonly unlockTarget = signal<{
-    requestType: 'THEME_UNLOCK' | 'BLOCK_UNLOCK';
-    key: string;
-    label: string;
-    amount: number;
-  } | null>(null);
+  readonly sentrixMiniViewport = viewChild<ElementRef<HTMLElement>>('sentrixMiniViewport');
 
-  readonly slots: { key: BlockSlot; label: string; labelBn: string }[] = [
-    { key: 'HEADER', label: '1. Header', labelBn: '১. হেডার' },
-    { key: 'SLIDER', label: '2. Hero Slider', labelBn: '২. হিরো স্লাইডার' },
-    { key: 'CATEGORY', label: '3. Categories', labelBn: '৩. ক্যাটাগরি' },
-    { key: 'PRODUCT_CARD', label: '4. Product Cards', labelBn: '৪. প্রোডাক্ট কার্ড' },
-    { key: 'FOOTER', label: '5. Footer', labelBn: '৫. ফুটার' },
-  ];
+  readonly templates: TemplateCatalogCard[] = TEMPLATE_CATALOG_CARDS;
+  readonly sentrixPreviewTab = signal<CardPreviewView>('home');
+  readonly miniPreviewScale = signal<number>(0.22);
+  readonly customizerOpen = signal<boolean>(false);
+  readonly builderDraft = signal<ThemeBuilderConfig>(mergeBuilderConfig(undefined));
+  readonly draftSaveStatus = signal<'idle' | 'saving' | 'saved'>('saved');
+  readonly publishing = signal<boolean>(false);
+  readonly savingFonts = signal<boolean>(false);
 
-  readonly copyForm = this.formBuilder.nonNullable.group({
-    accentColor: ['#18181b'],
-    checkoutLanguage: ['EN' as 'EN' | 'BN'],
-    announcementText: [''],
-    heroTitle: [''],
-    heroSubtitle: [''],
-    heroCtaText: [''],
-    heroImageUrl: [''],
+  readonly storeFontEn = signal<string>('Plus Jakarta Sans');
+  readonly storeFontBn = signal<string>('Hind Siliguri');
+
+  readonly previewCheckoutForm = this.formBuilder.group({
+    customerName: [''],
+    customerPhone: [''],
+    customerAddress: [''],
+    deliveryZone: ['INSIDE_DHAKA'],
+    paymentMethod: ['COD'],
+    note: [''],
   });
 
-  readonly fontForm = this.formBuilder.nonNullable.group({
-    storeFontEn: ['Plus Jakarta Sans'],
-    storeFontBn: ['Hind Siliguri'],
+  readonly sentrixPreviewPage = computed<StorefrontPageView>(() => {
+    const t = this.sentrixPreviewTab();
+    return t === 'category' ? 'catalog' : t;
   });
 
-  readonly customFontForm = this.formBuilder.nonNullable.group({
-    familyName: ['', Validators.required],
-    language: ['BN' as 'BN' | 'EN'],
-    sourceType: ['WOFF2_URL' as 'WOFF2_URL' | 'GOOGLE'],
-    fontUrl: ['', Validators.required],
+  readonly previewCategories = computed(() => {
+    const live = this.tenantAdmin.categories();
+    return live.length > 0 ? live : PREVIEW_FALLBACK_CATEGORIES;
   });
 
-  readonly unlockForm = this.fbService.isSignedIn()
-    ? this.formBuilder.nonNullable.group({
-        paymentMethod: ['BKASH_MANUAL' as 'BKASH_MANUAL' | 'NAGAD_MANUAL' | 'BANK_TRANSFER' | 'AUTO_GATEWAY'],
-        senderPhone: ['', Validators.required],
-        trxId: ['', Validators.required],
-      })
-    : this.formBuilder.nonNullable.group({
-        paymentMethod: ['BKASH_MANUAL' as 'BKASH_MANUAL' | 'NAGAD_MANUAL' | 'BANK_TRANSFER' | 'AUTO_GATEWAY'],
-        senderPhone: ['', Validators.required],
-        trxId: ['', Validators.required],
-      });
+  readonly previewProducts = computed(() => {
+    const live = this.tenantAdmin.products();
+    return live.length > 0 ? live : PREVIEW_FALLBACK_PRODUCTS;
+  });
+
+  private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private initializedForTenantId = '';
 
   readonly allFonts = computed(() => {
     const map = new Map<string, { id: string; familyName: string; language: 'EN' | 'BN' }>();
@@ -397,194 +354,205 @@ export class AdminThemeBuilderPage {
   readonly enFonts = computed(() => this.allFonts().filter((f) => f.language === 'EN'));
   readonly bnFonts = computed(() => this.allFonts().filter((f) => f.language === 'BN'));
 
-  readonly slotBlocks = computed(() =>
-    this.saas.blocks().filter((b) => b.slot === this.activeSlot()),
+  readonly activePrimaryColor = computed(
+    () => this.builderDraft().themeSettings.colours.primary || '#EE2B55',
   );
 
   constructor() {
     effect(() => {
       const t = this.saas.activeTenant();
-      if (!t) return;
+      if (!t || this.initializedForTenantId === t.id) return;
+      this.initializedForTenantId = t.id;
       const cfg = t.themeConfig ?? DEFAULT_THEME_CONFIG;
-      this.draft.set({ ...cfg });
-      this.copyForm.patchValue({
-        accentColor: cfg.accentColor,
+      const merged = mergeBuilderConfig(cfg.builderDraft ?? cfg.builder, {
+        storeName: t.name || 'Sentrix Commerce',
+        hotline: t.chatWidgetConfig?.whatsappNumber || '+880 1700-000000',
         checkoutLanguage: cfg.checkoutLanguage,
-        announcementText: cfg.announcementText,
-        heroTitle: cfg.heroTitle,
-        heroSubtitle: cfg.heroSubtitle,
-        heroCtaText: cfg.heroCtaText,
-        heroImageUrl: cfg.heroImageUrl,
       });
-      this.fontForm.patchValue({
-        storeFontEn: t.storeFontEn || 'Plus Jakarta Sans',
-        storeFontBn: t.storeFontBn || 'Hind Siliguri',
-      });
+      this.builderDraft.set(merged);
+      const en = t.storeFontEn || 'Plus Jakarta Sans';
+      const bn = t.storeFontBn || 'Hind Siliguri';
+      this.storeFontEn.set(en);
+      this.storeFontBn.set(bn);
+      this.fonts.applyStoreFonts(en, bn, this.saas.customFonts());
     });
   }
 
-  isThemeUnlocked(theme: ThemeTemplate): boolean {
-    const t = this.saas.activeTenant();
-    if (!t) return false;
-    if (theme.tier === 'FREE') return true;
-    if (this.saas.hasFeature('plug_play_themes')) return true;
-    return (t.unlockedThemeIds ?? []).includes(theme.id);
-  }
+  ngAfterViewInit(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const host = this.sentrixMiniViewport()?.nativeElement;
+    if (!host) return;
 
-  isBlockUnlocked(block: ThemeBlock): boolean {
-    const t = this.saas.activeTenant();
-    if (!t) return false;
-    if (block.tier === 'FREE') return true;
-    if (this.saas.hasFeature('plug_play_themes')) return true;
-    return (t.unlockedBlockIds ?? []).includes(block.id);
-  }
-
-  isBlockSelected(block: ThemeBlock): boolean {
-    const d = this.draft();
-    if (block.slot === 'HEADER') return d.headerBlockId === block.id;
-    if (block.slot === 'SLIDER') return d.sliderBlockId === block.id;
-    if (block.slot === 'CATEGORY') return d.categoryBlockId === block.id;
-    if (block.slot === 'PRODUCT_CARD') return d.productCardBlockId === block.id;
-    return d.footerBlockId === block.id;
-  }
-
-  hasLockedSelection(): boolean {
-    const d = this.draft();
-    const ids = [d.headerBlockId, d.sliderBlockId, d.categoryBlockId, d.productCardBlockId, d.footerBlockId];
-    return ids.some((id) => {
-      const blk = this.saas.blocks().find((b) => b.id === id);
-      return blk ? !this.isBlockUnlocked(blk) : false;
-    });
-  }
-
-  previewQueryParams(): Record<string, string> {
-    const d = this.draft();
-    const f = this.fontForm.getRawValue();
-    const c = this.copyForm.getRawValue();
-    return {
-      pHeader: d.headerBlockId,
-      pSlider: d.sliderBlockId,
-      pCategory: d.categoryBlockId,
-      pCard: d.productCardBlockId,
-      pFooter: d.footerBlockId,
-      pAccent: c.accentColor || d.accentColor,
-      pEn: f.storeFontEn,
-      pBn: f.storeFontBn,
-    };
-  }
-
-  applyThemePreset(theme: ThemeTemplate): void {
-    this.draft.update((d) => ({
-      ...d,
-      activeThemeId: theme.id,
-      headerBlockId: theme.headerBlockId,
-      sliderBlockId: theme.sliderBlockId,
-      categoryBlockId: theme.categoryBlockId,
-      productCardBlockId: theme.productCardBlockId,
-      footerBlockId: theme.footerBlockId,
-      accentColor: theme.accentColor || d.accentColor,
-    }));
-    this.copyForm.patchValue({ accentColor: theme.accentColor || '#18181b' });
-    this.toast.show('Loaded into Draft Preview', `${theme.name} ready to preview.`, 'default');
-  }
-
-  selectBlock(block: ThemeBlock): void {
-    this.draft.update((d) => {
-      if (block.slot === 'HEADER') return { ...d, headerBlockId: block.id };
-      if (block.slot === 'SLIDER') return { ...d, sliderBlockId: block.id };
-      if (block.slot === 'CATEGORY') return { ...d, categoryBlockId: block.id };
-      if (block.slot === 'PRODUCT_CARD') return { ...d, productCardBlockId: block.id };
-      return { ...d, footerBlockId: block.id };
-    });
-  }
-
-  openUnlockFirstLocked(): void {
-    const d = this.draft();
-    const ids = [d.headerBlockId, d.sliderBlockId, d.categoryBlockId, d.productCardBlockId, d.footerBlockId];
-    for (const id of ids) {
-      const blk = this.saas.blocks().find((b) => b.id === id);
-      if (blk && !this.isBlockUnlocked(blk)) {
-        this.openBlockUnlockModal(blk);
-        return;
+    const updateScale = (width: number) => {
+      if (width > 20) {
+        this.miniPreviewScale.set(Math.min(0.45, Math.max(0.11, width / 1280)));
       }
+    };
+    updateScale(host.clientWidth);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect.width;
+        if (w) updateScale(w);
+      });
+      this.resizeObserver.observe(host);
     }
   }
 
-  openThemeUnlockModal(theme: ThemeTemplate): void {
-    this.unlockTarget.set({
-      requestType: 'THEME_UNLOCK',
-      key: theme.id,
-      label: theme.name,
-      amount: theme.unlockPriceBdt,
-    });
-  }
-
-  openBlockUnlockModal(block: ThemeBlock): void {
-    this.unlockTarget.set({
-      requestType: 'BLOCK_UNLOCK',
-      key: block.id,
-      label: block.name,
-      amount: block.unlockPriceBdt,
-    });
-  }
-
-  async submitUnlock(): Promise<void> {
-    const ut = this.unlockTarget();
-    if (!ut || this.unlockForm.invalid) return;
-    const v = this.unlockForm.getRawValue();
-    await this.tenantAdmin.submitUnlockRequest({
-      requestType: ut.requestType,
-      targetKey: ut.key,
-      targetLabel: ut.label,
-      amountBdt: ut.amount,
-      paymentMethod: v.paymentMethod,
-      trxId: v.trxId,
-      senderPhone: v.senderPhone,
-    });
-    this.unlockTarget.set(null);
-    this.toast.show('Unlock Request Submitted', 'Super Admin approval activates this block instantly.', 'success');
-  }
-
-  async savePublishedLayout(): Promise<void> {
-    if (this.hasLockedSelection()) {
-      this.toast.show('Locked blocks selected', 'Please unlock selected Pro blocks before publishing.', 'warning');
-      return;
+  ngOnDestroy(): void {
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
     }
-    this.saving.set(true);
+    this.tenantAdmin.fullscreenCustomizerOpen.set(false);
+  }
+
+  openCustomizer(): void {
+    this.fonts.applyStoreFonts(this.storeFontEn(), this.storeFontBn(), this.saas.customFonts());
+    this.customizerOpen.set(true);
+    this.tenantAdmin.fullscreenCustomizerOpen.set(true);
+  }
+
+  closeCustomizer(): void {
+    this.customizerOpen.set(false);
+    this.tenantAdmin.fullscreenCustomizerOpen.set(false);
+  }
+
+  onDraftConfigChange(next: ThemeBuilderConfig): void {
+    this.builderDraft.set(next);
+    this.draftSaveStatus.set('saving');
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      void this.persistDraftOnly(next);
+    }, 900);
+  }
+
+  onCustomizerFontsChange(pair: { en: string; bn: string }): void {
+    this.storeFontEn.set(pair.en);
+    this.storeFontBn.set(pair.bn);
+    this.fonts.applyStoreFonts(pair.en, pair.bn, this.saas.customFonts());
+    this.draftSaveStatus.set('saving');
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      void this.persistDraftOnly(this.builderDraft());
+    }, 700);
+  }
+
+  private async persistDraftOnly(draftCfg: ThemeBuilderConfig): Promise<void> {
+    const t = this.saas.activeTenant();
+    if (!t) return;
     try {
-      const copy = this.copyForm.getRawValue();
-      const f = this.fontForm.getRawValue();
-      const nextCfg: StoreThemeConfig = {
-        ...this.draft(),
-        ...copy,
+      const current = t.themeConfig ?? DEFAULT_THEME_CONFIG;
+      const nextStoreCfg: StoreThemeConfig = {
+        ...current,
+        builderDraft: draftCfg,
       };
-      await this.tenantAdmin.updateTenantThemeConfig(nextCfg, f.storeFontEn, f.storeFontBn);
-      this.fonts.applyStoreFonts(f.storeFontEn, f.storeFontBn, this.saas.customFonts());
+      await this.tenantAdmin.updateTenantThemeConfig(nextStoreCfg, this.storeFontEn(), this.storeFontBn());
+      this.draftSaveStatus.set('saved');
+    } catch {
+      this.draftSaveStatus.set('idle');
+    }
+  }
+
+  async publishBuilderConfig(): Promise<void> {
+    const t = this.saas.activeTenant();
+    if (!t) return;
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+    this.publishing.set(true);
+    try {
+      const draft = this.builderDraft();
+      const current = t.themeConfig ?? DEFAULT_THEME_CONFIG;
+      const en = this.storeFontEn();
+      const bn = this.storeFontBn();
+      const nextStoreCfg: StoreThemeConfig = {
+        ...current,
+        accentColor: draft.themeSettings.colours.primary || current.accentColor,
+        checkoutLanguage: draft.themeSettings.storeSettings.defaultLanguage || current.checkoutLanguage,
+        announcementText: draft.sections.announcementBar.content.message || current.announcementText,
+        heroTitle: draft.sections.hero.content.title || current.heroTitle,
+        heroSubtitle: draft.sections.hero.content.subtitle || current.heroSubtitle,
+        heroCtaText: draft.sections.hero.content.buttonText || current.heroCtaText,
+        heroImageUrl: draft.sections.hero.content.bgImage || current.heroImageUrl,
+        builder: draft,
+        builderDraft: draft,
+      };
+      await this.tenantAdmin.updateTenantThemeConfig(nextStoreCfg, en, bn);
+      this.fonts.applyStoreFonts(en, bn, this.saas.customFonts());
+      this.draftSaveStatus.set('saved');
       this.toast.show(
-        this.i18n.bi('Storefront Published', 'স্টোরফ্রন্ট পাবলিশ হয়েছে'),
+        this.i18n.bi('Template Published Live', 'টেম্পলেট লাইভ পাবলিশ হয়েছে'),
         this.i18n.bi(
-          'Theme layout and typography are now live on your storefront.',
-          'আপনার থিম লেআউট ও ফন্ট স্টোরফ্রন্টে লাইভ হয়ে গেছে।',
+          'Your Sentrix Commerce storefront changes are now live for customers.',
+          'আপনার সেন্ট্রিক্স কমার্স স্টোরের সব পরিবর্তন এখন লাইভ হয়েছে।',
         ),
         'success',
       );
     } catch (err) {
       this.toast.show(
-        this.i18n.bi('Publish Failed', 'পাবলিশ করা যায়নি'),
-        err instanceof Error ? err.message : 'Unable to save storefront changes.',
+        this.i18n.bi('Publish Failed', 'পাবলিশ ব্যর্থ হয়েছে'),
+        err instanceof Error ? err.message : 'Unable to publish template.',
         'danger',
       );
     } finally {
-      this.saving.set(false);
+      this.publishing.set(false);
     }
   }
 
-  async addStoreCustomFont(): Promise<void> {
+  async discardBuilderDraft(): Promise<void> {
+    const t = this.saas.activeTenant();
+    if (!t) return;
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+    const published = mergeBuilderConfig(t.themeConfig?.builder, {
+      storeName: t.name || 'Sentrix Commerce',
+      hotline: t.chatWidgetConfig?.whatsappNumber || '+880 1700-000000',
+    });
+    this.builderDraft.set(published);
+    await this.persistDraftOnly(published);
+    this.toast.show(
+      this.i18n.bi('Draft Discarded', 'ড্রাফট বাতিল হয়েছে'),
+      this.i18n.bi('Reverted to last published template version.', 'সর্বশেষ পাবলিশ করা ভার্সনে ফিরিয়ে আনা হয়েছে।'),
+      'default',
+    );
+  }
+
+  async saveFontsOnly(): Promise<void> {
+    const t = this.saas.activeTenant();
+    if (!t) return;
+    this.savingFonts.set(true);
+    try {
+      const en = this.storeFontEn();
+      const bn = this.storeFontBn();
+      const current = t.themeConfig ?? DEFAULT_THEME_CONFIG;
+      await this.tenantAdmin.updateTenantThemeConfig(current, en, bn);
+      this.fonts.applyStoreFonts(en, bn, this.saas.customFonts());
+      this.toast.show(
+        this.i18n.bi('Fonts Updated', 'ফন্ট আপডেট হয়েছে'),
+        `${en} + ${bn}`,
+        'success',
+      );
+    } finally {
+      this.savingFonts.set(false);
+    }
+  }
+
+  async addCustomFontFromCustomizer(payload: {
+    familyName: string;
+    language: 'EN' | 'BN';
+    fontUrl: string;
+  }): Promise<void> {
     const tenant = this.saas.activeTenant();
     const user = this.fbService.currentUser();
-    if (!tenant || !user || this.customFontForm.invalid) return;
-    const v = this.customFontForm.getRawValue();
-    const id = `font_${sanitizeId(v.familyName)}_${Date.now().toString().slice(-4)}`;
+    const familyName = payload.familyName.trim();
+    const fontUrl = payload.fontUrl.trim();
+    if (!tenant || !user || !familyName || !fontUrl) return;
+    const id = `font_${sanitizeId(familyName)}_${Date.now().toString().slice(-4)}`;
 
     if (!this.fbService.isFirebaseNativeAuth()) {
       this.saas.customFonts.update((list) => [
@@ -594,15 +562,24 @@ export class AdminThemeBuilderPage {
           scope: 'STORE',
           tenantId: tenant.id,
           ownerUid: user.uid,
-          language: v.language,
-          familyName: v.familyName.trim(),
-          sourceType: v.sourceType,
-          fontUrl: v.fontUrl.trim(),
+          language: payload.language,
+          familyName,
+          sourceType: 'WOFF2_URL',
+          fontUrl,
           active: true,
         },
       ]);
-      this.customFontForm.reset({ familyName: '', language: 'BN', sourceType: 'WOFF2_URL', fontUrl: '' });
-      this.toast.show('Custom font added', `${v.familyName} is now selectable for your storefront.`, 'success');
+      if (payload.language === 'EN') {
+        this.storeFontEn.set(familyName);
+      } else {
+        this.storeFontBn.set(familyName);
+      }
+      this.fonts.applyStoreFonts(this.storeFontEn(), this.storeFontBn(), this.saas.customFonts());
+      this.toast.show(
+        this.i18n.bi('Custom font added', 'কাস্টম ফন্ট যোগ হয়েছে'),
+        `${familyName}`,
+        'success',
+      );
       return;
     }
 
@@ -614,17 +591,26 @@ export class AdminThemeBuilderPage {
         scope: 'STORE',
         tenantId: tenant.id,
         ownerUid: user.uid,
-        language: v.language,
-        familyName: v.familyName.trim(),
-        sourceType: v.sourceType,
-        fontUrl: v.fontUrl.trim(),
+        language: payload.language,
+        familyName,
+        sourceType: 'WOFF2_URL',
+        fontUrl,
         active: true,
         createdAt: this.fbService.serverTime(),
       },
       OperationType.CREATE,
     );
     await this.saas.refreshPublicCatalog();
-    this.customFontForm.reset({ familyName: '', language: 'BN', sourceType: 'WOFF2_URL', fontUrl: '' });
-    this.toast.show('Custom font added', `${v.familyName} is now selectable for your storefront.`, 'success');
+    if (payload.language === 'EN') {
+      this.storeFontEn.set(familyName);
+    } else {
+      this.storeFontBn.set(familyName);
+    }
+    this.fonts.applyStoreFonts(this.storeFontEn(), this.storeFontBn(), this.saas.customFonts());
+    this.toast.show(
+      this.i18n.bi('Custom font added', 'কাস্টম ফন্ট যোগ হয়েছে'),
+      `${familyName}`,
+      'success',
+    );
   }
 }

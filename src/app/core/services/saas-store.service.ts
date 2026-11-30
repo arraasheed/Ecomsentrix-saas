@@ -15,6 +15,9 @@ import {
   StoreThemeConfig,
   SubscriptionPackage,
   SubscriptionRequest,
+  SuperAdminNotification,
+  SuperAdminNotificationType,
+  SuperAdminTargetTab,
   SupportTicket,
   Tenant,
   ThemeBlock,
@@ -172,7 +175,12 @@ export class SaasStoreService {
   readonly activeTenant = signal<Tenant | null>(null);
   readonly subscriptionRequests = signal<SubscriptionRequest[]>([]);
   readonly supportTickets = signal<SupportTicket[]>([]);
+  readonly superAdminNotifications = signal<SuperAdminNotification[]>([]);
+  readonly unreadSuperAdminNotificationCount = computed(
+    () => this.superAdminNotifications().filter((n) => !n.isRead).length,
+  );
   readonly catalogLoading = signal<boolean>(true);
+  readonly userContextReady = signal<boolean>(false);
   readonly seeding = signal<boolean>(false);
 
   readonly activePackage = computed(() => {
@@ -214,11 +222,16 @@ export class SaasStoreService {
   private realtimeSyncStarted = false;
   private unsubSettings: Unsubscribe | null = null;
   private unsubPackages: Unsubscribe | null = null;
+  private unsubSuperAdminNotifs: Unsubscribe | null = null;
+  private serverAdminSyncTimer: ReturnType<typeof setInterval> | null = null;
+  private firestoreSuperAdminAlertsCache: SuperAdminNotification[] = [];
+  private serverSuperAdminAlertsCache: SuperAdminNotification[] = [];
 
   constructor() {
     this.destroyRef.onDestroy(() => {
       this.unsubSettings?.();
       this.unsubPackages?.();
+      this.stopSuperAdminRealtimeSync();
       this.unsubSettings = null;
       this.unsubPackages = null;
     });
@@ -229,12 +242,21 @@ export class SaasStoreService {
         void this.refreshPublicCatalog();
         const user = this.fb.currentUser();
         if (user && user.emailVerified) {
+          if (!this.activeTenant()) {
+            this.userContextReady.set(false);
+          }
           void this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
         } else {
+          this.stopSuperAdminRealtimeSync();
           this.myTenants.set([]);
           this.allTenants.set([]);
+          this.activeTenant.set(null);
           this.subscriptionRequests.set([]);
           this.supportTickets.set([]);
+          this.superAdminNotifications.set([]);
+          this.firestoreSuperAdminAlertsCache = [];
+          this.serverSuperAdminAlertsCache = [];
+          this.userContextReady.set(true);
         }
       }
     });
@@ -329,15 +351,16 @@ export class SaasStoreService {
   }
 
   async refreshUserContext(uid: string, isSuperAdmin: boolean): Promise<void> {
-    if (!this.fb.isFirebaseNativeAuth()) {
-      const token = this.fb.authBearerToken();
-      if (!token) {
-        this.myTenants.set([]);
-        this.subscriptionRequests.set([]);
-        return;
-      }
+    try {
+      if (!this.fb.isFirebaseNativeAuth()) {
+        const token = this.fb.authBearerToken();
+        if (!token) {
+          this.myTenants.set([]);
+          this.subscriptionRequests.set([]);
+          return;
+        }
       try {
-        const [storesResp, reqsResp] = await Promise.all([
+        const [storesResp, reqsResp, ticketsResp] = await Promise.all([
           fetch('/api/v1/merchant/stores', {
             credentials: 'include',
             cache: 'no-store',
@@ -348,10 +371,16 @@ export class SaasStoreService {
             cache: 'no-store',
             headers: { Authorization: `Bearer ${token}` },
           }),
+          fetch('/api/v1/merchant/support-tickets', {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { Authorization: `Bearer ${token}` },
+          }),
         ]);
         if (!storesResp.ok) {
           this.myTenants.set([]);
           this.subscriptionRequests.set([]);
+          this.supportTickets.set([]);
           return;
         }
         const data = (await storesResp.json()) as { stores?: Tenant[] };
@@ -368,15 +397,25 @@ export class SaasStoreService {
           const rData = (await reqsResp.json()) as { subscriptionRequests?: SubscriptionRequest[] };
           this.subscriptionRequests.set(rData.subscriptionRequests ?? []);
         }
+        if (ticketsResp.ok) {
+          const tData = (await ticketsResp.json()) as { supportTickets?: SupportTicket[] };
+          this.supportTickets.set(tData.supportTickets ?? []);
+        }
       } catch {
         this.myTenants.set([]);
         this.subscriptionRequests.set([]);
+        this.supportTickets.set([]);
       }
       return;
     }
 
     const owned = await this.fb.listDocs<Tenant>('tenants', where('ownerUid', '==', uid));
-    const staff = await this.fb.listDocs<Tenant>('tenants', where('staffUids', 'array-contains', uid));
+    let staff: Tenant[] = [];
+    try {
+      staff = await this.fb.listDocs<Tenant>('tenants', where('staffUids', 'array-contains', uid));
+    } catch {
+      staff = [];
+    }
     const mergedMap = new Map<string, Tenant>();
     for (const t of [...owned, ...staff]) {
       mergedMap.set(t.id, { ...t, storageSource: 'FIRESTORE' });
@@ -396,10 +435,12 @@ export class SaasStoreService {
       const fetchServerAdminData = async (): Promise<{
         stores: Tenant[];
         subscriptionRequests: SubscriptionRequest[];
+        supportTickets: SupportTicket[];
+        notifications: SuperAdminNotification[];
       }> => {
         try {
           let idToken = await this.fb.getFirebaseIdToken(false);
-          if (!idToken) return { stores: [], subscriptionRequests: [] };
+          if (!idToken) return { stores: [], subscriptionRequests: [], supportTickets: [], notifications: [] };
           let resp = await fetch('/api/v1/super-admin/tenants', {
             cache: 'no-store',
             headers: { Authorization: `Bearer ${idToken}` },
@@ -413,10 +454,12 @@ export class SaasStoreService {
               });
             }
           }
-          if (!resp.ok) return { stores: [], subscriptionRequests: [] };
+          if (!resp.ok) return { stores: [], subscriptionRequests: [], supportTickets: [], notifications: [] };
           const payload = (await resp.json()) as {
             stores?: Tenant[];
             subscriptionRequests?: SubscriptionRequest[];
+            supportTickets?: SupportTicket[];
+            notifications?: SuperAdminNotification[];
           };
           return {
             stores: (payload.stores ?? []).map((s) => ({ ...s, storageSource: 'SERVER' as const })),
@@ -424,18 +467,27 @@ export class SaasStoreService {
               ...req,
               storageSource: 'SERVER' as const,
             })),
+            supportTickets: (payload.supportTickets ?? []).map((tk) => ({
+              ...tk,
+              storageSource: 'SERVER' as const,
+            })),
+            notifications: (payload.notifications ?? []).map((n) => ({
+              ...n,
+              storageSource: 'SERVER' as const,
+            })),
           };
         } catch {
-          return { stores: [], subscriptionRequests: [] };
+          return { stores: [], subscriptionRequests: [], supportTickets: [], notifications: [] };
         }
       };
       const serverAdminPromise = fetchServerAdminData();
 
-      const [tenants, allReqs, allTickets, allPkgs, allFeats, allThemes, allBlocks, allTuts, allChgs, serverData] =
+      const [tenants, allReqs, allTickets, allNotifs, allPkgs, allFeats, allThemes, allBlocks, allTuts, allChgs, serverData] =
         await Promise.all([
           this.fb.listDocs<Tenant>('tenants'),
           this.fb.listDocs<SubscriptionRequest>('subscriptionRequests'),
           this.fb.listDocs<SupportTicket>('supportTickets'),
+          this.fb.listDocs<SuperAdminNotification>('superAdminNotifications').catch(() => [] as SuperAdminNotification[]),
           this.fb.listDocsFromServer<SubscriptionPackage>('packages'),
           this.fb.listDocs<PlatformFeature>('features'),
           this.fb.listDocs<ThemeTemplate>('themeTemplates'),
@@ -472,7 +524,22 @@ export class SaasStoreService {
       });
       this.subscriptionRequests.set(sortedReqs);
 
-      this.supportTickets.set(allTickets);
+      const combinedTickets = new Map<string, SupportTicket>();
+      for (const tk of allTickets) {
+        combinedTickets.set(tk.id, { ...tk, storageSource: 'FIRESTORE' });
+      }
+      for (const sTk of serverData.supportTickets) {
+        if (!combinedTickets.has(sTk.id)) {
+          combinedTickets.set(sTk.id, { ...sTk, storageSource: 'SERVER' });
+        }
+      }
+      this.supportTickets.set(Array.from(combinedTickets.values()));
+
+      this.firestoreSuperAdminAlertsCache = allNotifs.map((n) => ({ ...n, storageSource: 'FIRESTORE' }));
+      this.serverSuperAdminAlertsCache = serverData.notifications.map((n) => ({ ...n, storageSource: 'SERVER' }));
+      this.recomputeMergedSuperAdminNotifications();
+      this.startSuperAdminRealtimeSync();
+
       if (allPkgs.length) this.packages.set([...allPkgs].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
       if (allFeats.length) this.features.set([...allFeats].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
       if (allThemes.length) this.themes.set(allThemes);
@@ -480,12 +547,234 @@ export class SaasStoreService {
       if (allTuts.length) this.tutorials.set([...allTuts].sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
       if (allChgs.length) this.changelogs.set([...allChgs].sort((a, b) => b.version.localeCompare(a.version)));
     } else {
+      this.stopSuperAdminRealtimeSync();
       const [myReqs, myTickets] = await Promise.all([
         this.fb.listDocs<SubscriptionRequest>('subscriptionRequests', where('requesterUid', '==', uid)),
         this.fb.listDocs<SupportTicket>('supportTickets', where('authorUid', '==', uid)),
       ]);
       this.subscriptionRequests.set(myReqs);
       this.supportTickets.set(myTickets);
+      this.superAdminNotifications.set([]);
+    }
+    } finally {
+      this.userContextReady.set(true);
+    }
+  }
+
+  private toTimestampMs(raw: unknown): number {
+    if (!raw) return 0;
+    if (typeof raw === 'string') {
+      const parsed = Date.parse(raw);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    if (typeof raw === 'number') return raw;
+    if (typeof raw === 'object' && raw !== null) {
+      const maybeTs = raw as { toMillis?: () => number; seconds?: number };
+      if (typeof maybeTs.toMillis === 'function') return maybeTs.toMillis();
+      if (typeof maybeTs.seconds === 'number') return maybeTs.seconds * 1000;
+    }
+    return 0;
+  }
+
+  private recomputeMergedSuperAdminNotifications(): void {
+    const merged = new Map<string, SuperAdminNotification>();
+    for (const n of this.firestoreSuperAdminAlertsCache) {
+      merged.set(n.id, { ...n, storageSource: 'FIRESTORE' });
+    }
+    for (const n of this.serverSuperAdminAlertsCache) {
+      if (!merged.has(n.id)) {
+        merged.set(n.id, { ...n, storageSource: 'SERVER' });
+      }
+    }
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => this.toTimestampMs(b.createdAt) - this.toTimestampMs(a.createdAt),
+    );
+    this.superAdminNotifications.set(sorted);
+  }
+
+  private stopSuperAdminRealtimeSync(): void {
+    this.unsubSuperAdminNotifs?.();
+    this.unsubSuperAdminNotifs = null;
+    if (this.serverAdminSyncTimer) {
+      clearInterval(this.serverAdminSyncTimer);
+      this.serverAdminSyncTimer = null;
+    }
+  }
+
+  private startSuperAdminRealtimeSync(): void {
+    if (!isPlatformBrowser(this.platformId) || !this.fb.isSuperAdmin()) return;
+    if (!this.unsubSuperAdminNotifs && this.fb.isFirebaseNativeAuth()) {
+      this.unsubSuperAdminNotifs = this.fb.subscribeCollection<SuperAdminNotification>(
+        'superAdminNotifications',
+        [],
+        (items) => {
+          this.firestoreSuperAdminAlertsCache = items.map((n) => ({ ...n, storageSource: 'FIRESTORE' }));
+          this.recomputeMergedSuperAdminNotifications();
+        },
+        () => {
+          // Ignore transient listener disconnect
+        },
+      );
+    }
+    if (!this.serverAdminSyncTimer) {
+      this.serverAdminSyncTimer = setInterval(() => {
+        if (this.fb.isSuperAdmin()) {
+          void this.refreshServerSuperAdminNotifications();
+        }
+      }, 20000);
+    }
+  }
+
+  async refreshServerSuperAdminNotifications(): Promise<void> {
+    if (!this.fb.isSuperAdmin()) return;
+    try {
+      const idToken = await this.fb.getFirebaseIdToken(false);
+      if (!idToken) return;
+      const resp = await fetch('/api/v1/super-admin/notifications', {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return;
+      const payload = (await resp.json()) as { notifications?: SuperAdminNotification[] };
+      this.serverSuperAdminAlertsCache = (payload.notifications ?? []).map((n) => ({
+        ...n,
+        storageSource: 'SERVER' as const,
+      }));
+      this.recomputeMergedSuperAdminNotifications();
+    } catch {
+      // Non-blocking poll
+    }
+  }
+
+  async emitSuperAdminAlert(params: {
+    type: SuperAdminNotificationType;
+    title: string;
+    body: string;
+    tenantId: string;
+    tenantName: string;
+    targetTab: SuperAdminTargetTab;
+  }): Promise<void> {
+    const user = this.fb.currentUser();
+    if (!user || !user.emailVerified || !this.fb.isFirebaseNativeAuth()) return;
+    const id = `san_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      await this.fb.setDocData(
+        'superAdminNotifications',
+        id,
+        {
+          id,
+          type: params.type,
+          title: params.title.trim().slice(0, 140),
+          body: params.body.trim().slice(0, 320),
+          tenantId: params.tenantId.trim().slice(0, 128),
+          tenantName: params.tenantName.trim().slice(0, 100),
+          actorUid: user.uid,
+          targetTab: params.targetTab,
+          isRead: false,
+          createdAt: this.fb.serverTime(),
+        },
+        OperationType.CREATE,
+      );
+    } catch {
+      // Best-effort platform alert must never block merchant flows
+    }
+  }
+
+  async markSuperAdminNotificationRead(n: SuperAdminNotification): Promise<void> {
+    if (n.isRead) return;
+    this.superAdminNotifications.update((list) =>
+      list.map((item) => (item.id === n.id ? { ...item, isRead: true } : item)),
+    );
+    this.firestoreSuperAdminAlertsCache = this.firestoreSuperAdminAlertsCache.map((item) =>
+      item.id === n.id ? { ...item, isRead: true } : item,
+    );
+    this.serverSuperAdminAlertsCache = this.serverSuperAdminAlertsCache.map((item) =>
+      item.id === n.id ? { ...item, isRead: true } : item,
+    );
+
+    if (n.storageSource === 'SERVER') {
+      const token = await this.fb.getFirebaseIdToken(false);
+      if (token) {
+        void fetch(`/api/v1/super-admin/notifications/${encodeURIComponent(n.id)}/read`, {
+          method: 'PATCH',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => undefined);
+      }
+      return;
+    }
+    await this.fb.updateDocData('superAdminNotifications', n.id, { isRead: true }).catch(() => undefined);
+  }
+
+  async markSuperAdminNotificationsRead(items: SuperAdminNotification[]): Promise<void> {
+    const unread = items.filter((n) => !n.isRead);
+    if (unread.length === 0) return;
+    const idSet = new Set(unread.map((n) => n.id));
+    this.superAdminNotifications.update((list) =>
+      list.map((item) => (idSet.has(item.id) ? { ...item, isRead: true } : item)),
+    );
+    this.firestoreSuperAdminAlertsCache = this.firestoreSuperAdminAlertsCache.map((item) =>
+      idSet.has(item.id) ? { ...item, isRead: true } : item,
+    );
+    this.serverSuperAdminAlertsCache = this.serverSuperAdminAlertsCache.map((item) =>
+      idSet.has(item.id) ? { ...item, isRead: true } : item,
+    );
+
+    const serverIds = unread.filter((n) => n.storageSource === 'SERVER').map((n) => n.id);
+    const firestoreItems = unread.filter((n) => n.storageSource !== 'SERVER');
+
+    if (serverIds.length > 0) {
+      const token = await this.fb.getFirebaseIdToken(false);
+      if (token) {
+        void fetch('/api/v1/super-admin/notifications/bulk-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ action: 'mark_read', ids: serverIds }),
+        }).catch(() => undefined);
+      }
+    }
+    if (firestoreItems.length > 0) {
+      await Promise.all(
+        firestoreItems.map((n) =>
+          this.fb.updateDocData('superAdminNotifications', n.id, { isRead: true }).catch(() => undefined),
+        ),
+      );
+    }
+  }
+
+  async markAllSuperAdminNotificationsRead(): Promise<void> {
+    await this.markSuperAdminNotificationsRead(this.superAdminNotifications());
+  }
+
+  async deleteSuperAdminNotification(n: SuperAdminNotification): Promise<void> {
+    await this.deleteSuperAdminNotifications([n]);
+  }
+
+  async deleteSuperAdminNotifications(items: SuperAdminNotification[]): Promise<void> {
+    if (items.length === 0) return;
+    const idSet = new Set(items.map((n) => n.id));
+    this.superAdminNotifications.update((list) => list.filter((item) => !idSet.has(item.id)));
+    this.firestoreSuperAdminAlertsCache = this.firestoreSuperAdminAlertsCache.filter((item) => !idSet.has(item.id));
+    this.serverSuperAdminAlertsCache = this.serverSuperAdminAlertsCache.filter((item) => !idSet.has(item.id));
+
+    const serverIds = items.filter((n) => n.storageSource === 'SERVER').map((n) => n.id);
+    const firestoreItems = items.filter((n) => n.storageSource !== 'SERVER');
+
+    if (serverIds.length > 0) {
+      const token = await this.fb.getFirebaseIdToken(false);
+      if (token) {
+        void fetch('/api/v1/super-admin/notifications/bulk-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ action: 'delete', ids: serverIds }),
+        }).catch(() => undefined);
+      }
+    }
+    if (firestoreItems.length > 0) {
+      await Promise.all(
+        firestoreItems.map((n) =>
+          this.fb.deleteDocData('superAdminNotifications', n.id).catch(() => undefined),
+        ),
+      );
     }
   }
 
@@ -637,6 +926,7 @@ export class SaasStoreService {
       pixelPublicConfig: {
         pixelId: '',
         isolateModeEnabled: true,
+        delayCapiUntil: 'order_confirm',
       },
       fraudPublicConfig: {
         enabled: true,
@@ -779,6 +1069,26 @@ export class SaasStoreService {
       );
     }
 
+    await this.emitSuperAdminAlert({
+      type: 'NEW_STORE',
+      title: `New Store Registered: ${params.storeName.trim()}`,
+      body: `/${uniqueSlug} registered (${eligibleForFreeTrial ? `${trialDuration}-Day Free Trial` : `Paid Pending Review · ${pkg?.name ?? resolvedPackageId}`}) by ${user.email}.`,
+      tenantId,
+      tenantName: params.storeName.trim().slice(0, 80),
+      targetTab: 'tenants',
+    });
+
+    if (!eligibleForFreeTrial && params.payment) {
+      await this.emitSuperAdminAlert({
+        type: 'BILLING_REQUEST',
+        title: `Billing Request: ${params.storeName.trim()} (৳${cyclePricing.totalBdt})`,
+        body: `${pkg?.name ?? resolvedPackageId} (${cycleMonths}m) via ${params.payment.paymentMethod} · TrxID: ${params.payment.trxId.trim()}`,
+        tenantId,
+        tenantName: params.storeName.trim().slice(0, 80),
+        targetTab: 'billing',
+      });
+    }
+
     await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
     const created = this.myTenants().find((t) => t.id === tenantId);
     if (created) {
@@ -861,6 +1171,14 @@ export class SaasStoreService {
       },
       OperationType.CREATE,
     );
+    await this.emitSuperAdminAlert({
+      type: 'BILLING_REQUEST',
+      title: `Billing Request: ${params.tenant.name} (৳${params.amountBdt})`,
+      body: `${params.targetLabel || params.targetKey} via ${params.paymentMethod} · TrxID: ${params.trxId.trim()}`,
+      tenantId: params.tenant.id,
+      tenantName: params.tenant.name,
+      targetTab: 'billing',
+    });
     await this.refreshUserContext(user.uid, this.fb.isSuperAdmin());
   }
 
@@ -1080,6 +1398,7 @@ export class SaasStoreService {
     };
 
     for (const ord of [order1, order2]) {
+      const eventTimeIso = new Date().toISOString();
       await this.fb.setDocData(
         `tenants/${tenantId}/orders`,
         ord.id,
@@ -1098,10 +1417,18 @@ export class SaasStoreService {
           orderNumber: ord.orderNumber,
           pixelId: '',
           eventName: 'Purchase',
+          eventId: `meta_purchase:${tenantId}:${ord.id}`,
           eventValue: ord.grandTotal,
           currency: 'BDT',
-          status: 'HELD',
-          lastResponse: 'Held by Meta Pixel Isolate until Delivered status.',
+          status: 'held',
+          isolationEnabled: true,
+          delayCapiUntil: 'order_confirm',
+          customerName: ord.customerName,
+          customerPhone: ord.customerPhone,
+          eventTime: eventTimeIso,
+          retryCount: 0,
+          dispatchAttempts: [],
+          lastResponse: 'Held by Meta Pixel Isolate until Order Confirmed milestone.',
           createdAt: this.fb.serverTime(),
           updatedAt: this.fb.serverTime(),
         },

@@ -1,6 +1,6 @@
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, PLATFORM_ID, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
@@ -9,6 +9,7 @@ import { where } from 'firebase/firestore';
 import { debounceTime, distinctUntilChanged, firstValueFrom, map } from 'rxjs';
 import { FirebaseService, OperationType } from '../../core/firebase/firebase.service';
 import {
+  CustomerBroadcast,
   FraudCheckResult,
   OrderItem,
   PaymentMethod,
@@ -19,17 +20,32 @@ import {
   StoreProduct,
   StoreThemeConfig,
   Tenant,
+  VisitorCampaign,
   computeFraudTokenHash,
+  deterministicMetaEventId,
   normalizeBdPhone,
 } from '../../core/models/saas.models';
 import { FontEngineService } from '../../core/services/font-engine.service';
 import { DEFAULT_THEME_CONFIG, SaasStoreService } from '../../core/services/saas-store.service';
 import { ToastService } from '../../core/services/toast.service';
+import { collectCheckoutClientSignals } from '../../core/utils/fraud-client-signals';
+import {
+  captureBrowserPixelSignals,
+  ensureMetaPixelLoaded,
+  fireCheckoutPixelOutcome,
+} from '../../core/utils/meta-pixel-browser';
+import {
+  ThemeBuilderConfig,
+  mergeBuilderConfig,
+} from '../../core/models/theme-builder.models';
 import {
   CheckoutEnabledChannel,
   CheckoutGuardModalState,
   CheckoutVerificationModal,
 } from './checkout-verification-modal';
+import { SentrixConfirmedOrderView } from './sentrix-commerce/sentrix-checkout-and-confirm';
+import { SentrixCommerceStorefront } from './sentrix-commerce/sentrix-commerce-storefront';
+import { StorefrontCampaignOverlay } from './storefront-campaign-overlay';
 
 interface CartLine {
   key: string;
@@ -44,11 +60,19 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
 
 @Component({
   selector: 'app-storefront-page',
-  imports: [ReactiveFormsModule, RouterLink, MatIconModule, DecimalPipe, CheckoutVerificationModal],
+  imports: [
+    ReactiveFormsModule,
+    RouterLink,
+    MatIconModule,
+    DecimalPipe,
+    CheckoutVerificationModal,
+    SentrixCommerceStorefront,
+    StorefrontCampaignOverlay,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div
-      class="min-h-screen bg-[#fafaf9] text-zinc-950 flex flex-col"
+      class="min-h-screen flex flex-col"
       [style.font-family]="storeFontStack()"
       [style.--brand-primary]="activeAccentColor()"
       [style.--brand-accent]="activeAccentColor()"
@@ -74,6 +98,101 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
             Back to Platform
           </a>
         </div>
+      } @else if (tenant()?.orderSettings?.maintenanceEnabled && !isThemeBuilderPreview()) {
+        <div class="flex min-h-screen flex-1 flex-col items-center justify-center bg-gradient-to-b from-zinc-50 to-white px-6 py-20 text-center">
+          <div class="w-full max-w-md space-y-6 rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm">
+            <div class="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50">
+              @if (tenant()?.orderSettings?.shopProfile?.logoUrl) {
+                <img
+                  [src]="tenant()?.orderSettings?.shopProfile?.logoUrl"
+                  [alt]="tenant()?.name || 'Store logo'"
+                  referrerpolicy="no-referrer"
+                  class="h-full w-full object-cover"
+                />
+              } @else {
+                <mat-icon class="!text-[30px] !w-8 !h-8" [style.color]="activeAccentColor()">construction</mat-icon>
+              }
+            </div>
+            <div class="space-y-2">
+              <p class="text-xs font-semibold uppercase tracking-wider text-zinc-500">{{ tenant()?.name }}</p>
+              <h1 class="text-2xl font-bold tracking-tight text-zinc-950">
+                {{ isBn() ? 'আমরা খুব শীঘ্রই ফিরে আসছি' : "We'll be back shortly" }}
+              </h1>
+              <p class="text-sm leading-relaxed text-zinc-600">
+                {{
+                  tenant()?.orderSettings?.maintenanceMessage?.trim() ||
+                  (isBn()
+                    ? 'আপনার শপিং অভিজ্ঞতা আরও উন্নত করতে আমাদের স্টোরে আপডেট চলছে। কিছুক্ষণ পর আবার ভিজিট করুন।'
+                    : "We're performing scheduled updates to improve your shopping experience. Please check back soon.")
+                }}
+              </p>
+            </div>
+            @if (tenant()?.orderSettings?.shopProfile?.phoneNumber || tenant()?.orderSettings?.shopProfile?.contactEmail) {
+              <div class="flex flex-wrap items-center justify-center gap-4 border-t border-zinc-100 pt-4 text-xs text-zinc-600">
+                @if (tenant()?.orderSettings?.shopProfile?.phoneNumber; as phone) {
+                  <a [href]="'tel:' + phone" class="inline-flex items-center gap-1.5 font-mono font-medium hover:text-zinc-950">
+                    <mat-icon class="!text-[16px] !w-4 !h-4 text-zinc-400">call</mat-icon>
+                    <span>{{ phone }}</span>
+                  </a>
+                }
+                @if (tenant()?.orderSettings?.shopProfile?.contactEmail; as email) {
+                  <a [href]="'mailto:' + email" class="inline-flex items-center gap-1.5 font-medium hover:text-zinc-950">
+                    <mat-icon class="!text-[16px] !w-4 !h-4 text-zinc-400">mail</mat-icon>
+                    <span>{{ email }}</span>
+                  </a>
+                }
+              </div>
+            }
+            <div class="pt-1">
+              <a
+                routerLink="/admin/settings/all-settings"
+                class="text-[11px] font-medium text-zinc-400 hover:text-zinc-700 transition-colors"
+              >
+                {{ isBn() ? 'স্টোর অ্যাডমিন লগইন' : 'Store owner? Open Admin' }}
+              </a>
+            </div>
+          </div>
+        </div>
+      } @else if (useSentrixCommerce()) {
+        <app-sentrix-commerce-storefront
+          [tenant]="tenant()"
+          [storeSlug]="storeSlug()"
+          [builderConfig]="resolvedBuilderConfig()"
+          [previewMode]="isThemeBuilderPreview()"
+          [categories]="categories()"
+          [products]="products()"
+          [offers]="activeOffers()"
+          [reviews]="reviews()"
+          [customerBroadcasts]="customerBroadcasts()"
+          [campaigns]="activeCampaigns()"
+          [productRatings]="productRatings()"
+          [isBn]="isBn()"
+          [cart]="cart()"
+          [cartCount]="cartCount()"
+          [cartSubtotal]="cartSubtotal()"
+          [deliveryCharge]="deliveryCharge()"
+          [discountAmount]="discountAmount()"
+          [grandTotal]="grandTotal()"
+          [appliedOffer]="appliedOffer()"
+          [checkoutForm]="checkoutForm"
+          [liveFraudResult]="liveFraudResult()"
+          [codRestricted]="codRestrictedDueToRisk()"
+          [shieldBlockReason]="shieldBlockReason()"
+          [submittingOrder]="submittingOrder()"
+          [lastSubmittedOrder]="lastSubmittedOrder()"
+          (toggleLanguage)="toggleLanguage()"
+          (addProductToCart)="addToCart($event, false)"
+          (addVariantToCart)="onSentrixAddVariant($event)"
+          (updateCartQty)="onSentrixUpdateQty($event)"
+          (checkoutZoneChange)="onSentrixZoneChange($event)"
+          (checkoutPaymentChange)="onSentrixPaymentChange($event)"
+          (applyCoupon)="onSentrixApplyCoupon($event)"
+          (clearCoupon)="onSentrixClearCoupon()"
+          (submitOrderRequested)="submitOrder()"
+          (submitReviewRequested)="onSentrixSubmitReview($event)"
+          (campaignShown)="recordCampaignEvent($event, 'shown')"
+          (campaignClicked)="recordCampaignEvent($event, 'clicked')"
+        />
       } @else {
         <!-- PREVIEW BANNER (when Theme Studio Draft query params active) -->
         @if (isDraftPreview()) {
@@ -1324,7 +1443,7 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
                       />
                     </label>
                     @if (shieldBlockReason(); as shieldMsg) {
-                      <p class="mt-1.5 rounded-lg border border-red-200 bg-red-50 p-2.5 text-[11px] font-medium text-red-700">
+                      <p class="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] font-medium text-amber-800">
                         {{ shieldMsg }}
                       </p>
                     } @else if (codRestrictedDueToRisk()) {
@@ -1368,9 +1487,13 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
                     </label>
                     <label class="block font-medium text-zinc-700">
                       <span>{{ isBn() ? 'পেমেন্ট মেথড' : 'Payment Method' }}</span>
-                      <select formControlName="paymentMethod" class="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-2.5 text-zinc-950">
+                      <select
+                        [value]="classicPaymentChoice()"
+                        (change)="onClassicPaymentSelect($any($event.target).value)"
+                        class="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-2.5 text-zinc-950"
+                      >
                         @if (tenant()?.paymentMethodsPublic?.codEnabled ?? true) {
-                          <option value="COD">{{ isBn() ? 'ক্যাশ অন ডেলিভারি' : 'Cash on Delivery' }}</option>
+                          <option value="COD">{{ isBn() ? 'ক্যাশ অন ডেলিভারি' : 'Cash on Delivery (COD)' }}</option>
                         }
                         @if (tenant()?.paymentMethodsPublic?.bkashEnabled ?? true) {
                           <option value="BKASH">bKash</option>
@@ -1378,9 +1501,76 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
                         @if (tenant()?.paymentMethodsPublic?.nagadEnabled ?? true) {
                           <option value="NAGAD">Nagad</option>
                         }
+                        @if (tenant()?.paymentMethodsPublic?.aamarpayEnabled) {
+                          <option value="AAMARPAY">AamarPay (Cards / MFS)</option>
+                        }
+                        @if (tenant()?.paymentMethodsPublic?.sslcommerzEnabled) {
+                          <option value="SSLCOMMERZ">SSLCommerz (Cards / Netbanking)</option>
+                        }
+                        @if (tenant()?.paymentMethodsPublic?.banglaQrEnabled) {
+                          <option value="BANGLA_QR">Bangla QR (NPSB Scan & Pay)</option>
+                        }
+                        @if (tenant()?.paymentMethodsPublic?.selfMfsEnabled) {
+                          <option value="SELF_MFS">Self MFS (Direct Send Money)</option>
+                        }
+                        @for (gw of enabledClassicCustomGateways(); track gw.id) {
+                          <option [value]="'CUSTOM:' + gw.id">{{ gw.name }}</option>
+                        }
                       </select>
                     </label>
                   </div>
+
+                  @if (classicPaymentChoice() !== 'COD') {
+                    <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-2">
+                      @if (classicPaymentChoice() === 'BANGLA_QR' && tenant()?.paymentMethodsPublic?.banglaQr; as bqr) {
+                        <div class="text-[11px] text-zinc-700 space-y-1">
+                          <p class="font-semibold text-zinc-900">
+                            Bangla QR {{ bqr.merchantName ? '(' + bqr.merchantName + ')' : '' }}
+                          </p>
+                          @if (bqr.qrImageUrl) {
+                            <img
+                              [src]="bqr.qrImageUrl"
+                              alt="Bangla QR"
+                              referrerpolicy="no-referrer"
+                              class="h-28 w-28 rounded-lg border border-zinc-200 bg-white object-contain p-1"
+                            />
+                          }
+                          @if (bqr.instructions) {
+                            <p class="text-zinc-600">{{ bqr.instructions }}</p>
+                          }
+                        </div>
+                      }
+                      @if (classicSelectedCustomGateway(); as cgw) {
+                        <div class="text-[11px] text-zinc-700 space-y-1">
+                          <p class="font-semibold text-zinc-900">{{ cgw.name }}</p>
+                          @if (cgw.accountNumber) {
+                            <p class="font-mono text-zinc-800">{{ cgw.accountLabel || 'Account' }}: {{ cgw.accountNumber }}</p>
+                          }
+                          @if (cgw.qrImageUrl) {
+                            <img
+                              [src]="cgw.qrImageUrl"
+                              [alt]="cgw.name"
+                              referrerpolicy="no-referrer"
+                              class="h-28 w-28 rounded-lg border border-zinc-200 bg-white object-contain p-1"
+                            />
+                          }
+                          @if (cgw.instructions) {
+                            <p class="text-zinc-600">{{ cgw.instructions }}</p>
+                          }
+                        </div>
+                      }
+                      <label class="block text-[11px] font-medium text-zinc-700">
+                        <span>{{ isBn() ? 'ট্রানজেকশন আইডি / রেফারেন্স (ঐচ্ছিক)' : 'Transaction ID / Reference (Optional)' }}</span>
+                        <input
+                          type="text"
+                          [value]="selectedGatewayMeta().trxRef"
+                          (input)="onClassicTrxChange($any($event.target).value)"
+                          [placeholder]="isBn() ? 'যেমন: TXN8472910' : 'e.g. TXN8472910'"
+                          class="mt-1 w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-950"
+                        />
+                      </label>
+                    </div>
+                  }
 
                   <!-- Promo Coupon Input -->
                   <div class="rounded-lg border border-zinc-200 p-2.5 space-y-1.5">
@@ -1454,6 +1644,22 @@ const FALLBACK_PROD_IMG = '/src/assets/images/product_panjabi_navy_1795042507249
         </div>
       }
 
+      @if (!useSentrixCommerce() && !isDraftPreview() && !isThemeBuilderPreview() && activeCampaigns().length > 0) {
+        <app-storefront-campaign-overlay
+          [campaigns]="activeCampaigns()"
+          [tenant]="tenant()"
+          [currentPage]="'home'"
+          [currentPath]="'/store/' + storeSlug()"
+          [isLoggedIn]="false"
+          [isBn]="isBn()"
+          [previewDisabled]="isDraftPreview() || isThemeBuilderPreview()"
+          (applyCouponCode)="onSentrixApplyCoupon($event)"
+          (navigateAction)="onClassicCampaignNavigate($event)"
+          (campaignShown)="recordCampaignEvent($event, 'shown')"
+          (campaignClicked)="recordCampaignEvent($event, 'clicked')"
+        />
+      }
+
       <app-checkout-verification-modal
         [state]="checkoutGuardModal()"
         [isBn]="isBn()"
@@ -1488,6 +1694,8 @@ export class StorefrontPage {
   readonly categories = signal<StoreCategory[]>([]);
   readonly products = signal<StoreProduct[]>([]);
   readonly reviews = signal<ProductReview[]>([]);
+  readonly customerBroadcasts = signal<CustomerBroadcast[]>([]);
+  readonly activeCampaigns = signal<VisitorCampaign[]>([]);
   readonly activeOffers = signal<StoreOffer[]>([]);
   readonly couponInput = signal<string>('');
   readonly appliedOffer = signal<StoreOffer | null>(null);
@@ -1498,6 +1706,12 @@ export class StorefrontPage {
   readonly submittingOrder = signal(false);
   readonly orderConfirmedNumber = signal<string | null>(null);
   readonly liveFraudResult = signal<FraudCheckResult | null>(null);
+  readonly precheckGuard = signal<{
+    phone: string;
+    decision: 'allow' | 'review' | 'block';
+    riskBand?: 'LOW' | 'MEDIUM' | 'HIGH';
+    requirePartialAdvanceOnRisk?: boolean;
+  } | null>(null);
   readonly clientHashes = signal<{ ipHash: string; deviceHash: string | null; phoneHash: string | null } | null>(null);
   readonly shieldBlockReason = signal<string | null>(null);
   readonly checkoutLangOverride = signal<'EN' | 'BN' | null>(null);
@@ -1508,11 +1722,29 @@ export class StorefrontPage {
   readonly brokenImgs = signal<Record<string, boolean>>({});
   readonly checkoutGuardModal = signal<CheckoutGuardModalState | null>(null);
   readonly verifiedCheckoutProof = signal<string | null>(null);
+  readonly lastSubmittedOrder = signal<SentrixConfirmedOrderView | null>(null);
+  readonly selectedGatewayMeta = signal<{ label: string; trxRef: string }>({
+    label: 'Cash on Delivery (COD)',
+    trxRef: '',
+  });
+  readonly classicPaymentChoice = signal<string>('COD');
+
+  readonly enabledClassicCustomGateways = computed(() =>
+    (this.tenant()?.paymentMethodsPublic?.customGateways ?? []).filter((g) => g.enabled),
+  );
+
+  readonly classicSelectedCustomGateway = computed(() => {
+    const choice = this.classicPaymentChoice();
+    if (!choice.startsWith('CUSTOM:')) return null;
+    const id = choice.slice('CUSTOM:'.length);
+    return this.enabledClassicCustomGateways().find((g) => g.id === id) ?? null;
+  });
 
   readonly checkoutForm = this.formBuilder.nonNullable.group({
     customerName: ['', [Validators.required, Validators.minLength(2)]],
     customerPhone: ['', [Validators.required, Validators.minLength(11)]],
     customerAddress: ['', [Validators.required, Validators.minLength(4)]],
+    note: [''],
     deliveryZone: ['INSIDE_DHAKA' as 'INSIDE_DHAKA' | 'OUTSIDE_DHAKA'],
     paymentMethod: ['COD' as PaymentMethod],
   });
@@ -1563,8 +1795,41 @@ export class StorefrontPage {
     () => this.queryParams()?.get('pAccent') || this.themeCfg().accentColor || '#18181b',
   );
 
+  readonly isThemeBuilderPreview = computed(() => this.queryParams()?.get('preview') === 'theme_builder');
+  readonly useSentrixCommerce = computed(() => this.queryParams()?.get('legacy') !== '1');
+
+  readonly resolvedBuilderConfig = computed<ThemeBuilderConfig>(() => {
+    const t = this.tenant();
+    const cfg = this.themeCfg();
+    const raw = this.isThemeBuilderPreview() ? (cfg.builderDraft ?? cfg.builder) : cfg.builder;
+    const merged = mergeBuilderConfig(raw, {
+      storeName: t?.name || 'Sentrix Commerce',
+      hotline: t?.chatWidgetConfig?.whatsappNumber || '+880 1700-000000',
+      checkoutLanguage: cfg.checkoutLanguage,
+    });
+    const qpAccent = this.queryParams()?.get('pAccent');
+    if (qpAccent) {
+      return {
+        ...merged,
+        themeSettings: {
+          ...merged.themeSettings,
+          colours: {
+            ...merged.themeSettings.colours,
+            primary: qpAccent,
+            accent: qpAccent,
+          },
+        },
+      };
+    }
+    return merged;
+  });
+
   readonly checkoutLang = computed<'EN' | 'BN'>(
-    () => this.checkoutLangOverride() ?? this.themeCfg().checkoutLanguage ?? 'EN',
+    () =>
+      this.checkoutLangOverride() ??
+      this.resolvedBuilderConfig().themeSettings.storeSettings.defaultLanguage ??
+      this.themeCfg().checkoutLanguage ??
+      'EN',
   );
   readonly isBn = computed(() => this.checkoutLang() === 'BN');
 
@@ -1599,6 +1864,7 @@ export class StorefrontPage {
 
   readonly deliveryCharge = computed(() => {
     const cfg = this.tenant()?.deliveryConfig;
+    if (cfg && cfg.enabled === false) return 0;
     const sub = this.cartSubtotal();
     if (cfg && cfg.freeDeliveryAbove > 0 && sub >= cfg.freeDeliveryAbove) return 0;
     return this.checkoutZone() === 'INSIDE_DHAKA'
@@ -1624,16 +1890,29 @@ export class StorefrontPage {
 
   readonly requiresAdvanceDueToRisk = computed(() => {
     const t = this.tenant();
+    const guard = this.precheckGuard();
+    if (guard?.requirePartialAdvanceOnRisk) {
+      return guard.decision !== 'allow' || guard.riskBand === 'HIGH';
+    }
+    if (!t || !t.paymentMethodsPublic?.advanceDeliveryOnlyOnHighRisk) return false;
+    if (guard) {
+      return guard.decision !== 'allow' || guard.riskBand === 'HIGH';
+    }
     const fr = this.liveFraudResult();
-    if (!t || !fr) return false;
+    if (!fr) return false;
     const minRate = t.fraudPublicConfig?.minSafeSuccessRate ?? 65;
-    return Boolean(t.paymentMethodsPublic?.advanceDeliveryOnlyOnHighRisk && fr.successRate < minRate);
+    return fr.successRate < minRate;
   });
 
   readonly codRestrictedDueToRisk = computed(() => {
     const t = this.tenant();
+    if (!t || !t.fraudPublicConfig?.blockHighRiskCod) return false;
+    const guard = this.precheckGuard();
+    if (guard) {
+      return guard.decision === 'block';
+    }
     const fr = this.liveFraudResult();
-    if (!t || !fr || !t.fraudPublicConfig?.blockHighRiskCod) return false;
+    if (!fr) return false;
     const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
     return fr.successRate < holdBelow;
   });
@@ -1663,8 +1942,81 @@ export class StorefrontPage {
   });
 
   private lastIncompletePhone = '';
+  private phoneCheckAbort: AbortController | null = null;
+
+  private readonly doc = inject(DOCUMENT);
+  private readonly platformId = inject(PLATFORM_ID);
+  private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
+    const initialTitle = isPlatformBrowser(this.platformId) ? this.doc.title : 'Ecomsentrix';
+    const iconLink = isPlatformBrowser(this.platformId)
+      ? (this.doc.querySelector('link[rel~="icon"]') as HTMLLinkElement | null)
+      : null;
+    const initialIconHref = iconLink?.getAttribute('href') || '/icon.svg';
+    const initialIconType = iconLink?.getAttribute('type') || 'image/svg+xml';
+
+    effect(() => {
+      const t = this.tenant();
+      if (!t || !isPlatformBrowser(this.platformId)) return;
+
+      // 1. Dynamic Storefront Title
+      if (t.name) {
+        this.doc.title = t.name;
+      }
+
+      // 2. Hybrid Favicon Sync: custom faviconUrl -> fallback to shopProfile.logoUrl -> platform default
+      const targetFavicon =
+        t.orderSettings?.shopProfile?.faviconUrl?.trim() ||
+        t.orderSettings?.shopProfile?.logoUrl?.trim() ||
+        '';
+      let link = this.doc.querySelector('link[rel~="icon"]') as HTMLLinkElement | null;
+      if (!link) {
+        link = this.doc.createElement('link');
+        link.rel = 'icon';
+        this.doc.head.appendChild(link);
+      }
+      if (targetFavicon) {
+        link.href = targetFavicon;
+        link.type = targetFavicon.startsWith('data:image/webp')
+          ? 'image/webp'
+          : targetFavicon.startsWith('data:image/png')
+            ? 'image/png'
+            : 'image/x-icon';
+      } else {
+        link.href = initialIconHref;
+        link.type = initialIconType;
+      }
+
+      // 3. Google Search Console Verification Meta Tag
+      const gscToken = t.marketingConfig?.googleSiteVerification?.trim() || '';
+      const existingGsc = this.doc.querySelector('meta[name="google-site-verification"]') as HTMLMetaElement | null;
+      if (gscToken) {
+        if (existingGsc) {
+          existingGsc.content = gscToken;
+        } else {
+          const meta = this.doc.createElement('meta');
+          meta.name = 'google-site-verification';
+          meta.content = gscToken;
+          this.doc.head.appendChild(meta);
+        }
+      } else if (existingGsc) {
+        existingGsc.remove();
+      }
+    });
+
+    this.destroyRef.onDestroy(() => {
+      if (!isPlatformBrowser(this.platformId)) return;
+      this.doc.title = initialTitle;
+      const link = this.doc.querySelector('link[rel~="icon"]') as HTMLLinkElement | null;
+      if (link) {
+        link.href = initialIconHref;
+        link.type = initialIconType;
+      }
+      const gsc = this.doc.querySelector('meta[name="google-site-verification"]');
+      gsc?.remove();
+    });
+
     effect(() => {
       const slug = this.storeSlug();
       if (this.fb.authReady() && slug) {
@@ -1672,14 +2024,26 @@ export class StorefrontPage {
       }
     });
 
-    // Live 11-digit BD phone fraud check + abandoned checkout lead capture
+    effect(() => {
+      const pixelId = this.tenant()?.pixelPublicConfig?.pixelId;
+      if (pixelId) {
+        ensureMetaPixelLoaded(pixelId);
+      }
+    });
+
+    // Live 11-digit BD phone fraud pre-fetch (instant background collection) + abandoned lead capture
     this.checkoutForm.controls.customerPhone.valueChanges
-      .pipe(debounceTime(500), distinctUntilChanged())
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged((a, b) => normalizeBdPhone(a) === normalizeBdPhone(b)),
+      )
       .subscribe((raw) => {
         this.verifiedCheckoutProof.set(null);
         const phone = normalizeBdPhone(raw);
         if (phone.length === 11 && phone.startsWith('01')) {
           void this.handleValidPhoneTyped(phone);
+        } else {
+          this.precheckGuard.set(null);
         }
       });
   }
@@ -1703,16 +2067,24 @@ export class StorefrontPage {
           this.saas.customFonts(),
         );
 
-        const [cats, prods, offs, revs] = await Promise.all([
+        const [cats, prods, offs, revs, bcs, cmps] = await Promise.all([
           this.fb.listDocs<StoreCategory>(`tenants/${found.id}/categories`, where('active', '==', true)),
           this.fb.listDocs<StoreProduct>(`tenants/${found.id}/products`, where('status', '==', 'ACTIVE')),
           this.fb.listDocs<StoreOffer>(`tenants/${found.id}/offers`, where('active', '==', true)),
           this.fb.listDocs<ProductReview>(`tenants/${found.id}/reviews`, where('status', '==', 'APPROVED')),
+          this.fb
+            .listDocs<CustomerBroadcast>(`tenants/${found.id}/customerBroadcasts`, where('active', '==', true))
+            .catch(() => [] as CustomerBroadcast[]),
+          this.fb
+            .listDocs<VisitorCampaign>(`tenants/${found.id}/campaigns`, where('status', 'in', ['active', 'scheduled']))
+            .catch(() => [] as VisitorCampaign[]),
         ]);
         this.categories.set([...cats].sort((a, b) => a.priority - b.priority));
         this.products.set(prods);
         this.activeOffers.set(offs);
         this.reviews.set(revs);
+        this.customerBroadcasts.set(bcs);
+        this.activeCampaigns.set(cmps);
         void this.refreshClientFingerprint();
         return;
       }
@@ -1729,6 +2101,8 @@ export class StorefrontPage {
         products?: StoreProduct[];
         offers?: StoreOffer[];
         reviews?: ProductReview[];
+        customerBroadcasts?: CustomerBroadcast[];
+        campaigns?: VisitorCampaign[];
       };
       if (!data.store) {
         this.tenant.set(null);
@@ -1746,6 +2120,8 @@ export class StorefrontPage {
       this.products.set(data.products ?? []);
       this.activeOffers.set(data.offers ?? []);
       this.reviews.set(data.reviews ?? []);
+      this.customerBroadcasts.set(data.customerBroadcasts ?? []);
+      this.activeCampaigns.set(data.campaigns ?? []);
       void this.refreshClientFingerprint();
     } finally {
       this.loading.set(false);
@@ -1941,6 +2317,165 @@ export class StorefrontPage {
     );
   }
 
+  onSentrixAddVariant(ev: { product: StoreProduct; variant?: ProductVariant; qty: number }): void {
+    const count = Math.max(1, Math.min(20, Math.round(ev.qty || 1)));
+    this.orderConfirmedNumber.set(null);
+    const vLabel = ev.variant ? this.formatVariantLabel(ev.variant) : undefined;
+    const unitPrice = ev.variant ? Number(ev.variant.price) : Number(ev.product.salePrice);
+    const lineKey = vLabel ? `${ev.product.id}__${vLabel}` : ev.product.id;
+
+    this.cart.update((lines) => {
+      const idx = lines.findIndex((l) => l.key === lineKey);
+      if (idx >= 0) {
+        return lines.map((l, i) => (i === idx ? { ...l, qty: l.qty + count } : l));
+      }
+      return [...lines, { key: lineKey, product: ev.product, variantLabel: vLabel, unitPrice, qty: count }];
+    });
+
+    this.pushDataLayer('add_to_cart', {
+      currency: 'BDT',
+      value: unitPrice * count,
+      item_id: ev.product.id,
+      item_name: ev.product.name,
+      variant: vLabel,
+      quantity: count,
+    });
+    this.toast.show(
+      this.isBn() ? 'ব্যাগে যোগ হয়েছে' : 'Added to cart',
+      `${ev.product.name}${vLabel ? ' (' + vLabel + ')' : ''} ×${count}`,
+      'success',
+    );
+  }
+
+  onSentrixUpdateQty(ev: { key: string; delta: number }): void {
+    this.updateQty(ev.key, ev.delta);
+  }
+
+  onSentrixZoneChange(zone: 'INSIDE_DHAKA' | 'OUTSIDE_DHAKA'): void {
+    this.checkoutForm.controls.deliveryZone.setValue(zone);
+  }
+
+  onSentrixPaymentChange(ev: { method: PaymentMethod; gatewayLabel: string; trxRef: string }): void {
+    this.checkoutForm.controls.paymentMethod.setValue(ev.method);
+    this.selectedGatewayMeta.set({ label: ev.gatewayLabel, trxRef: ev.trxRef });
+  }
+
+  onClassicPaymentSelect(choice: string): void {
+    this.classicPaymentChoice.set(choice);
+    let mappedMethod: PaymentMethod = 'SSLCOMMERZ';
+    let label = choice;
+    if (choice === 'COD') {
+      mappedMethod = 'COD';
+      label = 'Cash on Delivery (COD)';
+    } else if (choice === 'BKASH') {
+      mappedMethod = 'BKASH';
+      label = 'bKash';
+    } else if (choice === 'NAGAD') {
+      mappedMethod = 'NAGAD';
+      label = 'Nagad';
+    } else if (choice === 'AAMARPAY') {
+      mappedMethod = 'SSLCOMMERZ';
+      label = 'AamarPay';
+    } else if (choice === 'SSLCOMMERZ') {
+      mappedMethod = 'SSLCOMMERZ';
+      label = 'SSLCommerz';
+    } else if (choice === 'BANGLA_QR') {
+      mappedMethod = 'SSLCOMMERZ';
+      label = 'Bangla QR (NPSB)';
+    } else if (choice === 'SELF_MFS') {
+      mappedMethod = 'BKASH';
+      label = 'Self MFS (Direct Send Money)';
+    } else if (choice.startsWith('CUSTOM:')) {
+      const id = choice.slice('CUSTOM:'.length);
+      const found = this.enabledClassicCustomGateways().find((g) => g.id === id);
+      mappedMethod = 'SSLCOMMERZ';
+      label = found?.name || 'Custom Gateway';
+    }
+    this.checkoutForm.controls.paymentMethod.setValue(mappedMethod);
+    this.selectedGatewayMeta.update((prev) => ({ ...prev, label }));
+  }
+
+  onClassicTrxChange(trxRef: string): void {
+    this.selectedGatewayMeta.update((prev) => ({ ...prev, trxRef }));
+  }
+
+  onSentrixApplyCoupon(code: string): void {
+    this.couponInput.set(code);
+    this.applyCouponCode();
+  }
+
+  onSentrixClearCoupon(): void {
+    this.couponInput.set('');
+    this.appliedOffer.set(null);
+  }
+
+  async onSentrixSubmitReview(ev: { product: StoreProduct; name: string; comment: string }): Promise<void> {
+    this.quickViewProduct.set(ev.product);
+    this.reviewForm.patchValue({
+      reviewerName: ev.name,
+      reviewerCity: '',
+      rating: 5,
+      comment: ev.comment,
+    });
+    await this.submitProductReview();
+  }
+
+  onClassicCampaignNavigate(target: string): void {
+    const clean = (target || '').trim();
+    if (!clean || clean === 'home' || clean === '/') {
+      this.resetCatalogFilters();
+      return;
+    }
+    if (clean === 'checkout' || clean === '/checkout') {
+      this.cartOpen.set(true);
+      return;
+    }
+    if (clean.startsWith('product:')) {
+      const prod = this.products().find((p) => p.id === clean.slice('product:'.length));
+      if (prod) this.openQuickView(prod);
+      return;
+    }
+    if (clean.startsWith('category:')) {
+      this.selectedCategoryId.set(clean.slice('category:'.length));
+      return;
+    }
+    if (clean.startsWith('lp:')) {
+      const slug = this.tenant()?.slug || this.storeSlug();
+      const lpSlug = clean.slice('lp:'.length);
+      if (typeof window !== 'undefined' && slug && lpSlug) {
+        window.location.assign(`/store/${encodeURIComponent(slug)}/lp/${encodeURIComponent(lpSlug)}`);
+      }
+      return;
+    }
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(clean)) {
+      window.location.assign(clean);
+    }
+  }
+
+  recordCampaignEvent(campaign: VisitorCampaign, type: 'shown' | 'clicked'): void {
+    if (this.isDraftPreview() || this.isThemeBuilderPreview()) return;
+    const t = this.tenant();
+    if (!t) return;
+    if (this.serverBackedStore()) {
+      void fetch(
+        `/api/v1/storefront/stores/${encodeURIComponent(t.slug)}/campaigns/${encodeURIComponent(campaign.id)}/event`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type }),
+        },
+      ).catch(() => undefined);
+      return;
+    }
+    const patch =
+      type === 'clicked'
+        ? { clickedCount: this.fb.serverIncrement(1), updatedAt: this.fb.serverTime() }
+        : { shownCount: this.fb.serverIncrement(1), updatedAt: this.fb.serverTime() };
+    void this.fb
+      .updateDocData(`tenants/${t.id}/campaigns`, campaign.id, patch)
+      .catch(() => undefined);
+  }
+
   private getOrCreateDeviceToken(): string {
     if (typeof window === 'undefined' || typeof localStorage === 'undefined') return '';
     let token = localStorage.getItem('ecomsentrix_device_token');
@@ -1969,7 +2504,11 @@ export class StorefrontPage {
     }
   }
 
-  private evaluateShieldBlock(t: Tenant, phone: string, paymentMethod: PaymentMethod): string | null {
+  private evaluateShieldBlock(
+    t: Tenant,
+    phone: string,
+    paymentMethod: PaymentMethod,
+  ): { kind: 'BLACKLIST' | 'COOLDOWN' | 'COD_RISK'; message: string } | null {
     const blocked = new Set(t.fraudPublicConfig?.blockedHashes ?? []);
     const hashes = this.clientHashes();
     const deviceToken = this.getOrCreateDeviceToken();
@@ -1980,9 +2519,10 @@ export class StorefrontPage {
     ].filter((x): x is string => Boolean(x));
 
     if (candidateHashes.some((h) => blocked.has(h))) {
-      return this.isBn()
-        ? 'নিরাপত্তা শিল্ড: এই নম্বর, ডিভাইস বা নেটওয়ার্ক থেকে অর্ডার সীমাবদ্ধ করা হয়েছে।'
-        : 'Fraud Shield: Orders from this phone, device, or IP are temporarily restricted.';
+      return {
+        kind: 'BLACKLIST',
+        message: 'FRAUD_SHIELD_WHATSAPP_REDIRECT',
+      };
     }
 
     const cooldownMins = t.fraudPublicConfig?.duplicateCooldownMinutes ?? 0;
@@ -1991,45 +2531,153 @@ export class StorefrontPage {
       if (lastRaw) {
         const diffMs = Date.now() - Number(lastRaw);
         if (Number.isFinite(diffMs) && diffMs >= 0 && diffMs < cooldownMins * 60_000) {
-          return this.isBn()
-            ? `ডুপ্লিকেট সুরক্ষা: একই নম্বরে অনুগ্রহ করে ${cooldownMins} মিনিট পর আবার অর্ডার করুন।`
-            : `Duplicate Protection: Please wait ${cooldownMins} minutes before placing another order with this number.`;
+          return {
+            kind: 'COOLDOWN',
+            message: this.isBn()
+              ? `ডুপ্লিকেট সুরক্ষা: একই নম্বরে অনুগ্রহ করে ${cooldownMins} মিনিট পর আবার অর্ডার করুন।`
+              : `Duplicate Protection: Please wait ${cooldownMins} minutes before placing another order with this number.`,
+          };
         }
       }
     }
 
-    const fr = this.liveFraudResult();
-    if (t.fraudPublicConfig?.blockHighRiskCod && paymentMethod === 'COD' && fr) {
+    const guard = this.precheckGuard();
+    if (t.fraudPublicConfig?.blockHighRiskCod && paymentMethod === 'COD') {
+      if (guard && guard.phone === phone && guard.decision === 'block') {
+        return {
+          kind: 'COD_RISK',
+          message: this.isBn()
+            ? 'এই নম্বরে ক্যাশ অন ডেলিভারি সীমাবদ্ধ রয়েছে। অনুগ্রহ করে অনলাইন পেমেন্ট নির্বাচন করুন অথবা সরাসরি হোয়াটসঅ্যাপে অর্ডার করুন।'
+            : 'Cash on Delivery is unavailable for this request. Please choose online payment or order via WhatsApp.',
+        };
+      }
+      const fr = this.liveFraudResult();
       const holdBelow = t.fraudPublicConfig.autoHoldBelowRate ?? 45;
-      if (fr.successRate < holdBelow) {
-        return this.isBn()
-          ? 'উচ্চ রিটার্ন ঝুঁকির কারণে এই নম্বরে COD বন্ধ রয়েছে। অনুগ্রহ করে bKash বা Nagad সিলেক্ট করুন।'
-          : 'High Return Risk: Cash on Delivery is blocked for this number. Please select bKash or Nagad.';
+      if (fr && fr.successRate < holdBelow) {
+        return {
+          kind: 'COD_RISK',
+          message: this.isBn()
+            ? 'এই নম্বরে ক্যাশ অন ডেলিভারি সীমাবদ্ধ রয়েছে। অনুগ্রহ করে অনলাইন পেমেন্ট নির্বাচন করুন অথবা সরাসরি হোয়াটসঅ্যাপে অর্ডার করুন।'
+            : 'Cash on Delivery is unavailable for this request. Please choose online payment or order via WhatsApp.',
+        };
       }
     }
 
     return null;
   }
 
+  private openPoliteWhatsappBlockModal(
+    t: Tenant,
+    phone: string,
+    customerName = '',
+    customerAddress = '',
+    maskedPhone?: string,
+  ): void {
+    const cartSummary = this.cart()
+      .map((l) => `${l.product.name}${l.variantLabel ? ' [' + l.variantLabel + ']' : ''} ×${l.qty}`)
+      .join(', ')
+      .slice(0, 260);
+    this.checkoutGuardModal.set({
+      mode: 'block',
+      phone,
+      maskedPhone: maskedPhone || phone,
+      tenantId: t.id,
+      storeName: t.name,
+      whatsappNumber:
+        t.fraudPublicConfig?.fraudBlockWhatsappNumber?.trim() ||
+        t.chatWidgetConfig?.whatsappNumber?.trim(),
+      fallbackPhone: t.orderSettings?.shopProfile?.phoneNumber?.trim(),
+      blockMessage: t.fraudPublicConfig?.fraudBlockPopupMessage?.trim(),
+      customerName: customerName.trim(),
+      customerAddress: customerAddress.trim(),
+      cartSummary,
+      grandTotal: this.grandTotal(),
+      enabledChannels: [],
+      preferredChannel: 'whatsapp',
+      enableManualFallback: true,
+    });
+
+    if (!this.serverBackedStore() && t.orderSettings?.notificationPrefs?.notifyOnFraudBlock !== false) {
+      const alertId = `notif_fraud_${Date.now()}`;
+      void this.fb
+        .setDocData(
+          `tenants/${t.id}/notifications`,
+          alertId,
+          {
+            id: alertId,
+            tenantId: t.id,
+            ownerUid: t.ownerUid,
+            staffUids: t.staffUids ?? [t.ownerUid],
+            type: 'FRAUD_ALERT',
+            title: `Blocked Checkout (${maskedPhone || phone})`,
+            body: `${customerName.trim() || 'Customer'} was politely redirected to WhatsApp (৳${this.grandTotal()}).`,
+            isRead: false,
+            createdAt: this.fb.serverTime(),
+          },
+          OperationType.CREATE,
+        )
+        .catch(() => undefined);
+    }
+  }
+
   private async handleValidPhoneTyped(phone: string): Promise<void> {
     const t = this.tenant();
     if (!t) return;
 
-    await this.refreshClientFingerprint(phone);
+    this.phoneCheckAbort?.abort();
+    const controller = new AbortController();
+    this.phoneCheckAbort = controller;
 
-    if (t.fraudPublicConfig?.autoCheckOnCheckout) {
+    const deviceToken = this.getOrCreateDeviceToken();
+    const [, clientSignals] = await Promise.all([
+      this.refreshClientFingerprint(phone),
+      collectCheckoutClientSignals(deviceToken),
+    ]);
+    if (controller.signal.aborted) return;
+
+    if (t.fraudPublicConfig?.autoCheckOnCheckout !== false) {
       try {
-        const res = await firstValueFrom(
-          this.http.post<FraudCheckResult>('/api/v1/storefront/fraud-check', { phone }),
-        );
-        this.liveFraudResult.set(res);
+        const resp = await fetch('/api/v1/fraud/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            phone,
+            tenantId: t.id,
+            mode: 'checkout',
+            checkType: 'checkout',
+            deviceProviderId: clientSignals.deviceProviderId,
+            browserSignalId: clientSignals.browserSignalId,
+            bot: clientSignals.bot,
+            incognito: clientSignals.incognito,
+            privacyBrowser: clientSignals.privacyBrowser,
+          }),
+        });
+        if (resp.ok) {
+          const guard = (await resp.json()) as {
+            decision?: 'allow' | 'review' | 'block';
+            riskBand?: 'LOW' | 'MEDIUM' | 'HIGH';
+            requirePartialAdvanceOnRisk?: boolean;
+          };
+          if (guard.decision) {
+            this.precheckGuard.set({
+              phone,
+              decision: guard.decision,
+              riskBand: guard.riskBand,
+              requirePartialAdvanceOnRisk: guard.requirePartialAdvanceOnRisk,
+            });
+          }
+        }
       } catch {
-        // Non-blocking fallback
+        // Non-blocking background pre-fetch (including AbortError)
       }
     }
+    if (controller.signal.aborted) return;
 
-    const blockReason = this.evaluateShieldBlock(t, phone, this.checkoutForm.getRawValue().paymentMethod);
-    this.shieldBlockReason.set(blockReason);
+    const shieldCheck = this.evaluateShieldBlock(t, phone, this.checkoutForm.getRawValue().paymentMethod);
+    this.shieldBlockReason.set(
+      shieldCheck && shieldCheck.kind !== 'BLACKLIST' ? shieldCheck.message : null,
+    );
 
     // Capture incomplete checkout lead silently for Store Admin Recovery tab
     if (!this.serverBackedStore() && this.cart().length > 0 && this.lastIncompletePhone !== phone) {
@@ -2059,6 +2707,18 @@ export class StorefrontPage {
           },
           OperationType.CREATE,
         );
+        void fetch('/api/v1/fraud/alerts/checkout-event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: t.id,
+            kind: 'incomplete_order',
+            phone,
+            customerName: this.checkoutForm.getRawValue().customerName.trim().slice(0, 80),
+            total: this.grandTotal(),
+            summary,
+          }),
+        }).catch(() => undefined);
       } catch {
         // Ignore silent telemetry errors during typing
       }
@@ -2088,22 +2748,29 @@ export class StorefrontPage {
     this.submittingOrder.set(true);
     try {
       await this.refreshClientFingerprint(phone);
-      const shieldReason = this.evaluateShieldBlock(t, phone, v.paymentMethod);
-      this.shieldBlockReason.set(shieldReason);
-      if (shieldReason) {
-        this.toast.show(
-          this.isBn() ? 'অর্ডার সুরক্ষিত ব্লক' : 'Order Blocked by Shield',
-          shieldReason,
-          'danger',
-        );
+      const shieldCheck = this.evaluateShieldBlock(t, phone, v.paymentMethod);
+      if (shieldCheck) {
+        if (shieldCheck.kind === 'COOLDOWN') {
+          this.shieldBlockReason.set(shieldCheck.message);
+          this.toast.show(
+            this.isBn() ? 'কিছুক্ষণ অপেক্ষা করুন' : 'Please wait a moment',
+            shieldCheck.message,
+            'warning',
+          );
+          return;
+        }
+        this.shieldBlockReason.set(null);
+        this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress);
         return;
       }
+      this.shieldBlockReason.set(null);
 
       const deviceToken = this.getOrCreateDeviceToken();
+      const clientSignals = await collectCheckoutClientSignals(deviceToken);
       const proofToken = this.verifiedCheckoutProof();
       let orderHoldStatus: 'PENDING' | 'HOLD' = 'PENDING';
 
-      // Final server-side fraud check before order confirmation
+      // Final server-side fraud check before order confirmation (hits 15m pre-warmed cache in <50ms)
       try {
         const guardResp = await fetch('/api/v1/fraud/check', {
           method: 'POST',
@@ -2113,31 +2780,37 @@ export class StorefrontPage {
             tenantId: t.id,
             mode: 'checkout',
             checkType: 'order_confirm',
-            deviceProviderId: deviceToken,
+            customerName: v.customerName.trim().slice(0, 100),
+            customerAddress: v.customerAddress.trim().slice(0, 300),
+            deviceProviderId: clientSignals.deviceProviderId,
+            browserSignalId: clientSignals.browserSignalId,
+            bot: clientSignals.bot,
+            incognito: clientSignals.incognito,
+            privacyBrowser: clientSignals.privacyBrowser,
             ...(proofToken ? { verificationProof: proofToken } : {}),
           }),
         });
         if (guardResp.ok) {
           const guard = (await guardResp.json()) as {
             decision?: 'allow' | 'review' | 'block';
+            riskBand?: 'LOW' | 'MEDIUM' | 'HIGH';
+            requirePartialAdvanceOnRisk?: boolean;
             maskedPhone?: string;
             requiresVerification?: boolean;
             enabledChannels?: CheckoutEnabledChannel[];
             preferredChannel?: 'sms' | 'whatsapp' | 'email';
             enableManualFallback?: boolean;
           };
-          if (guard.decision === 'block') {
-            this.checkoutGuardModal.set({
-              mode: 'block',
+          if (guard.decision) {
+            this.precheckGuard.set({
               phone,
-              maskedPhone: guard.maskedPhone || phone,
-              tenantId: t.id,
-              storeName: t.name,
-              whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
-              enabledChannels: [],
-              preferredChannel: 'whatsapp',
-              enableManualFallback: true,
+              decision: guard.decision,
+              riskBand: guard.riskBand,
+              requirePartialAdvanceOnRisk: guard.requirePartialAdvanceOnRisk,
             });
+          }
+          if (guard.decision === 'block') {
+            this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress, guard.maskedPhone);
             return;
           }
           if (guard.decision === 'review' && guard.requiresVerification && !proofToken) {
@@ -2149,7 +2822,9 @@ export class StorefrontPage {
                 maskedPhone: guard.maskedPhone || phone,
                 tenantId: t.id,
                 storeName: t.name,
-                whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
+                whatsappNumber:
+                  t.fraudPublicConfig?.fraudBlockWhatsappNumber?.trim() ||
+                  t.chatWidgetConfig?.whatsappNumber,
                 enabledChannels: channels,
                 preferredChannel: guard.preferredChannel ?? 'whatsapp',
                 enableManualFallback: guard.enableManualFallback !== false,
@@ -2157,17 +2832,7 @@ export class StorefrontPage {
               return;
             }
             if (guard.enableManualFallback === false) {
-              this.checkoutGuardModal.set({
-                mode: 'block',
-                phone,
-                maskedPhone: guard.maskedPhone || phone,
-                tenantId: t.id,
-                storeName: t.name,
-                whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
-                enabledChannels: [],
-                preferredChannel: 'whatsapp',
-                enableManualFallback: true,
-              });
+              this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress, guard.maskedPhone);
               return;
             }
             orderHoldStatus = 'HOLD';
@@ -2195,6 +2860,21 @@ export class StorefrontPage {
       const discount = this.discountAmount();
       const grandTotal = Math.max(0, subtotalSale - discount) + delCharge;
       const fr = this.liveFraudResult();
+      const pixelSignals = captureBrowserPixelSignals();
+      const eventTimeIso = new Date().toISOString();
+      const isolationEnabled = t.pixelPublicConfig?.isolateModeEnabled ?? true;
+      const delayCapiUntil = t.pixelPublicConfig?.delayCapiUntil ?? 'order_confirm';
+      const metaEventId = deterministicMetaEventId(t.id, ordId);
+
+      const gwMeta = this.selectedGatewayMeta();
+      const noteParts: string[] = [];
+      if (this.appliedOffer()) {
+        noteParts.push(`Promo: ${this.appliedOffer()!.code} (-৳${discount})`);
+      }
+      if (v.paymentMethod !== 'COD' && gwMeta.label) {
+        noteParts.push(`Payment: ${gwMeta.label}${gwMeta.trxRef ? ' (TrxID: ' + gwMeta.trxRef + ')' : ''}`);
+      }
+      const combinedNote = noteParts.join(' | ').slice(0, 280);
 
       const orderPayload = {
         id: ordId,
@@ -2209,7 +2889,10 @@ export class StorefrontPage {
         isRepeatCustomer: false,
         previousOrderCount: 0,
         fraudSuccessRate: fr?.successRate ?? 100,
-        fraudRiskLevel: fr?.riskLevel ?? 'UNKNOWN',
+        fraudRiskLevel:
+          (this.precheckGuard()?.phone === phone ? this.precheckGuard()?.riskBand : undefined) ??
+          fr?.riskLevel ??
+          'UNKNOWN',
         items,
         subtotalCostSnapshot: subtotalCost,
         subtotalSaleSnapshot: subtotalSale,
@@ -2221,7 +2904,9 @@ export class StorefrontPage {
         orderStatus: orderHoldStatus,
         isRead: false,
         isPreOrder: false,
-        ...(this.appliedOffer() ? { note: `Promo applied: ${this.appliedOffer()!.code} (-৳${discount})` } : {}),
+        ...(pixelSignals.fbp ? { fbp: pixelSignals.fbp } : {}),
+        ...(pixelSignals.fbc ? { fbc: pixelSignals.fbc } : {}),
+        ...(combinedNote ? { note: combinedNote } : {}),
       };
 
       if (this.serverBackedStore()) {
@@ -2231,6 +2916,8 @@ export class StorefrontPage {
           body: JSON.stringify({
             order: orderPayload,
             deviceToken,
+            browserSignalId: clientSignals.browserSignalId,
+            pixelSignals,
             ...(proofToken ? { verificationProof: proofToken } : {}),
           }),
         });
@@ -2243,17 +2930,7 @@ export class StorefrontPage {
           enableManualFallback?: boolean;
         };
         if (resp.status === 403 && data.blocked) {
-          this.checkoutGuardModal.set({
-            mode: 'block',
-            phone,
-            maskedPhone: phone,
-            tenantId: t.id,
-            storeName: t.name,
-            whatsappNumber: t.chatWidgetConfig?.whatsappNumber,
-            enabledChannels: [],
-            preferredChannel: 'whatsapp',
-            enableManualFallback: true,
-          });
+          this.openPoliteWhatsappBlockModal(t, phone, v.customerName, v.customerAddress);
           return;
         }
         if (resp.status === 422 && data.verificationRequired) {
@@ -2285,7 +2962,7 @@ export class StorefrontPage {
           OperationType.CREATE,
         );
 
-        // Hold Purchase conversion inside Meta Pixel Isolate outbox
+        // Hold Purchase conversion inside Meta Pixel Isolate outbox with full attribution signals
         await this.fb.setDocData(
           `tenants/${t.id}/pixelIsolateEvents`,
           `px_${ordId}`,
@@ -2298,15 +2975,51 @@ export class StorefrontPage {
             orderNumber: ordNum,
             pixelId: t.pixelPublicConfig?.pixelId || '',
             eventName: 'Purchase',
+            eventId: metaEventId,
             eventValue: grandTotal,
             currency: 'BDT',
-            status: 'HELD',
-            lastResponse: 'Held by Meta Pixel Isolate until Delivered status.',
+            status: isolationEnabled ? 'held' : 'queued',
+            isolationEnabled,
+            delayCapiUntil,
+            customerName: v.customerName.trim().slice(0, 80),
+            customerPhone: phone,
+            ...(pixelSignals.fbp ? { fbp: pixelSignals.fbp } : {}),
+            ...(pixelSignals.fbc ? { fbc: pixelSignals.fbc } : {}),
+            ...(pixelSignals.userAgent ? { clientUserAgent: pixelSignals.userAgent.slice(0, 390) } : {}),
+            ...(pixelSignals.eventSourceUrl ? { eventSourceUrl: pixelSignals.eventSourceUrl.slice(0, 490) } : {}),
+            eventTime: eventTimeIso,
+            retryCount: 0,
+            dispatchAttempts: [],
+            lastResponse: isolationEnabled
+              ? `Held by Meta Pixel Isolate until ${delayCapiUntil === 'delivery_confirm' ? 'Delivery Confirmed' : 'Order Confirmed'}.`
+              : 'Direct mode — server CAPI dispatch initiated.',
             createdAt: this.fb.serverTime(),
             updatedAt: this.fb.serverTime(),
           },
           OperationType.CREATE,
         );
+
+        // Register in server Pixel engine (captures real IP + executes immediate CAPI if direct mode)
+        void fetch(`/api/v1/pixel/orders/${encodeURIComponent(ordId)}/hold`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: t.id,
+            orderNumber: ordNum,
+            value: grandTotal,
+            currency: 'BDT',
+            phone,
+            customerName: v.customerName.trim().slice(0, 80),
+            fbp: pixelSignals.fbp,
+            fbc: pixelSignals.fbc,
+            userAgent: pixelSignals.userAgent,
+            eventSourceUrl: pixelSignals.eventSourceUrl,
+            eventTime: eventTimeIso,
+            pixelId: t.pixelPublicConfig?.pixelId || '',
+            isolationEnabled,
+            delayCapiUntil,
+          }),
+        }).catch(() => undefined);
 
         // Push instant New Order alert to Store Admin Inbox
         const notifId = `notif_${Date.now()}`;
@@ -2326,15 +3039,65 @@ export class StorefrontPage {
           },
           OperationType.CREATE,
         );
+        void fetch('/api/v1/fraud/alerts/checkout-event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: t.id,
+            kind: 'new_order',
+            orderNumber: ordNum,
+            phone,
+            customerName: v.customerName.trim().slice(0, 80),
+            total: grandTotal,
+          }),
+        }).catch(() => undefined);
       }
+
+      // Enforce browser Pixel behavior:
+      // - Isolated: suppress Purchase & fire OrderReceivedHold decoy event
+      // - Direct: fire deduplicated Purchase with matching eventID
+      fireCheckoutPixelOutcome({
+        pixelId: t.pixelPublicConfig?.pixelId,
+        isolationEnabled,
+        orderId: ordId,
+        orderNumber: ordNum,
+        value: grandTotal,
+        currency: 'BDT',
+        paymentMethod: v.paymentMethod,
+        eventId: metaEventId,
+      });
 
       if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
         localStorage.setItem(`ecomsentrix_last_order_${t.id}_${phone}`, String(Date.now()));
       }
+      const confirmedSnapshot: SentrixConfirmedOrderView = {
+        orderNumber: ordNum,
+        customerName: v.customerName.trim(),
+        customerPhone: phone,
+        customerAddress: v.customerAddress.trim(),
+        areaLabel: v.deliveryZone === 'INSIDE_DHAKA' ? 'Inside Dhaka' : 'Outside Dhaka',
+        addressTag: 'HOME',
+        paymentMethodLabel:
+          v.paymentMethod === 'COD'
+            ? 'Cash on Delivery (COD)'
+            : `${gwMeta.label || v.paymentMethod}${gwMeta.trxRef ? ' · TrxID: ' + gwMeta.trxRef : ''}`,
+        items,
+        subtotal: subtotalSale,
+        deliveryCharge: delCharge,
+        discount,
+        grandTotal,
+        placedAt: new Date(eventTimeIso).toLocaleString('en-BD', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }),
+        estimatedDelivery:
+          v.deliveryZone === 'INSIDE_DHAKA' ? '1–2 Business Days (Dhaka)' : '2–4 Business Days (Nationwide)',
+      };
       this.shieldBlockReason.set(null);
       this.verifiedCheckoutProof.set(null);
       this.cart.set([]);
       this.orderConfirmedNumber.set(ordNum);
+      this.lastSubmittedOrder.set(confirmedSnapshot);
       this.toast.show(
         this.isBn() ? 'অর্ডার সফল হয়েছে' : 'Order Placed',
         `${ordNum}`,

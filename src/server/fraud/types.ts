@@ -21,6 +21,8 @@ export type RiskSignalCategory =
   | 'shared_network_risk'
   | 'bot_automation_risk'
   | 'courier_history_risk'
+  | 'order_frequency_risk'
+  | 'gibberish_input_risk'
   | 'privacy_context';
 
 export type VerificationChannelName = 'sms' | 'whatsapp' | 'email';
@@ -182,7 +184,7 @@ export interface TenantVerificationPolicyRecord {
   tenantId: string;
   preferredChannel: VerificationChannelName;
   fallbackOrder: VerificationChannelName[];
-  requireFor: 'REVIEW_HIGH_BLOCK' | 'HIGH_BLOCK_ONLY' | 'BLOCK_ONLY';
+  requireFor: 'REVIEW_HIGH_BLOCK' | 'HIGH_BLOCK_ONLY' | 'BLOCK_ONLY' | 'REVIEW_ONLY';
   enableManualFallback: boolean;
   updatedAt: string;
 }
@@ -241,6 +243,50 @@ export interface AuditLogRecord {
   createdAt: string;
 }
 
+export interface TenantThresholdPolicy {
+  tenantId: string;
+  enableAutomatedShield: boolean;
+  liveCourierCheckOnCheckout: boolean;
+  autoBlockCodBelowThreshold: boolean;
+  minSafeCourierRatePct: number;
+  highRiskThresholdPct: number;
+  mediumRiskThresholdPct: number;
+  duplicateCooldownMin: number;
+  highRiskAction: 'BLOCK' | 'REVIEW';
+  mediumRiskAction: 'REVIEW' | 'ALLOW';
+  lowRiskAction: 'ALLOW' | 'REVIEW';
+  checkSharedFraudNetwork: boolean;
+  logAllRiskDecisions: boolean;
+  enableVpnProxyCheck: boolean;
+  vpnProxyAction: 'REVIEW' | 'BLOCK';
+  enableGibberishFilter: boolean;
+  enableOrderFrequencyLimit: boolean;
+  maxOrdersPerWindow: number;
+  orderFrequencyWindowMin: number;
+  requirePartialAdvanceOnRisk: boolean;
+  updatedAt: string;
+}
+
+export interface TelegramStoreAlertConfig {
+  tenantId: string;
+  enabled: boolean;
+  encryptedBotToken: string;
+  maskedTokenPreview: string | null;
+  chatId: string;
+  notifyNewOrder: boolean;
+  notifyIncompleteOrder: boolean;
+  notifyBlockedFraud: boolean;
+  updatedAt: string;
+}
+
+export interface OrderAttemptRecord {
+  tenantId: string;
+  phoneHash: string;
+  ipHash: string;
+  deviceHash: string | null;
+  createdAtMs: number;
+}
+
 export interface FraudDatabaseSnapshot {
   version: 1;
   profiles: FraudProfileRecord[];
@@ -254,5 +300,8 @@ export interface FraudDatabaseSnapshot {
   challenges: VerificationChallengeRecord[];
   signalEdges: SignalGraphEdgeRecord[];
   shieldRules: TenantShieldRuleRecord[];
+  tenantPolicies?: TenantThresholdPolicy[];
+  telegramConfigs?: TelegramStoreAlertConfig[];
+  orderAttempts?: OrderAttemptRecord[];
   auditLogs: AuditLogRecord[];
 }

@@ -40,58 +40,58 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
   template: `
     <div class="space-y-5 text-xs">
       <!-- Top Fraud Shield Toolbar & 5-Tab Navigation -->
-      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-3">
+      <div class="flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2">
           <h1 class="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0">
             {{ i18n.bi('Fraud Shield', 'ফ্রড শিল্ড') }}
           </h1>
 
-          <!-- 5 Compact Primary Tabs -->
-          <div
-            role="tablist"
-            aria-label="Fraud Shield sections"
-            class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] backdrop-blur-md p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] dark:shadow-none"
+          <a
+            routerLink="/admin/fraud-shield"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-[11.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
           >
-            @for (tab of primaryTabs; track tab.id) {
-              <button
-                type="button"
-                role="tab"
-                [attr.aria-selected]="activeTab() === tab.id"
-                (click)="activeTab.set(tab.id)"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0"
-                [class]="
-                  activeTab() === tab.id
-                    ? 'custom-curved-btn gradient-brand min-h-[32px] text-white shadow-xs'
-                    : 'rounded-xl text-slate-600 dark:text-neutral-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.08] hover:text-slate-950 dark:hover:text-white'
-                "
-              >
-                @if (activeTab() === tab.id) {
-                  <app-btn-bubbles />
-                }
-                <span [class]="activeTab() === tab.id ? 'btn-content' : 'inline-flex items-center gap-1.5'">
-                  <mat-icon class="!text-[16px] !w-4 !h-4">{{ tab.icon }}</mat-icon>
-                  <span>{{ i18n.bi(tab.label, tab.labelBn) }}</span>
-                  @if (tab.id === 'review_queue' && inReviewCount() > 0) {
-                    <span
-                      class="font-mono text-[10.5px] font-bold tabular-nums"
-                      [class]="activeTab() === tab.id ? 'text-white/90' : 'text-[#ea580c] dark:text-orange-400'"
-                    >
-                      ({{ inReviewCount() }})
-                    </span>
-                  }
-                </span>
-              </button>
-            }
-          </div>
+            <mat-icon class="!text-[15px] !w-4 !h-4">block</mat-icon>
+            <span>{{ i18n.bi('IP & Device Blocker', 'IP ও ডিভাইস ব্লকার') }}</span>
+          </a>
         </div>
 
-        <a
-          routerLink="/admin/fraud-shield"
-          class="inline-flex self-start lg:self-auto items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] px-3 py-2 text-[11.5px] font-semibold text-slate-700 dark:text-neutral-200 hover:border-[#ea580c] hover:text-[#ea580c] dark:hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
+        <!-- 5 Compact Primary Tabs -->
+        <div
+          role="tablist"
+          aria-label="Fraud Shield sections"
+          class="flex flex-wrap sm:inline-flex items-center gap-1 sm:gap-1.5 self-start w-full sm:w-auto rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] backdrop-blur-md p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] dark:shadow-none"
         >
-          <mat-icon class="!text-[16px] !w-4 !h-4">block</mat-icon>
-          <span>{{ i18n.bi('IP & Device Blocker', 'IP ও ডিভাইস ব্লকার') }}</span>
-        </a>
+          @for (tab of primaryTabs; track tab.id) {
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="activeTab() === tab.id"
+              (click)="activeTab.set(tab.id)"
+              class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+              [class]="
+                activeTab() === tab.id
+                  ? 'custom-curved-btn gradient-brand min-h-[32px] text-white shadow-xs'
+                  : 'rounded-xl text-slate-600 dark:text-neutral-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.08] hover:text-slate-950 dark:hover:text-white'
+              "
+            >
+              @if (activeTab() === tab.id) {
+                <app-btn-bubbles />
+              }
+              <span [class]="activeTab() === tab.id ? 'btn-content' : 'inline-flex items-center gap-1.5'">
+                <mat-icon class="!text-[15px] !w-4 !h-4">{{ tab.icon }}</mat-icon>
+                <span>{{ i18n.bi(tab.label, tab.labelBn) }}</span>
+                @if (tab.id === 'review_queue' && inReviewCount() > 0) {
+                  <span
+                    class="font-mono text-[10.5px] font-bold tabular-nums"
+                    [class]="activeTab() === tab.id ? 'text-white/90' : 'text-[#ea580c] dark:text-orange-400'"
+                  >
+                    ({{ inReviewCount() }})
+                  </span>
+                }
+              </span>
+            </button>
+          }
+        </div>
       </div>
 
       <!-- ===================================================================== -->
@@ -101,7 +101,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
         <!-- Top Row: Live Lookup Card (8 cols) + 3 KPI Cards (4 cols) -->
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
           <!-- Live Fraud Check Lookup Card -->
-          <div class="xl:col-span-8 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-5 flex flex-col justify-between gap-4 shadow-[0_2px_14px_rgba(15,23,42,0.03)] dark:shadow-none">
+          <div class="xl:col-span-8 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-[0_2px_14px_rgba(15,23,42,0.03)] dark:shadow-none">
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="flex items-start gap-2.5">
                 <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500/12 dark:bg-orange-500/20 text-[#ea580c] dark:text-orange-300 shrink-0">
@@ -207,41 +207,41 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
           </div>
 
           <!-- 3 Right KPI Cards -->
-          <div class="xl:col-span-4 grid grid-cols-3 gap-3">
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex flex-col justify-between">
-              <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-500/15 text-[#032679] dark:text-blue-300">
-                <mat-icon class="!text-[19px] !w-5 !h-5">storage</mat-icon>
+          <div class="xl:col-span-4 grid grid-cols-3 gap-2 sm:gap-3">
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex flex-col justify-between min-w-0">
+              <span class="flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-500/15 text-[#032679] dark:text-blue-300 shrink-0">
+                <mat-icon class="!text-[16px] !w-4 !h-4 sm:!text-[19px] sm:!w-5 sm:!h-5">storage</mat-icon>
               </span>
-              <div class="mt-3">
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-tight">
+              <div class="mt-2.5 sm:mt-3 min-w-0">
+                <p class="font-mono text-base sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-tight truncate">
                   {{ shield.totalChecksToday() | number }}
                 </p>
-                <p class="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">Total Checks (Today)</p>
-                <p class="mt-2 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">↑ +14.2%</p>
+                <p class="mt-0.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-neutral-400 leading-tight">Total Checks (Today)</p>
+                <p class="mt-1.5 sm:mt-2 text-[10px] sm:text-[11px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">↑ +14.2%</p>
               </div>
             </div>
 
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex flex-col justify-between">
-              <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <mat-icon class="!text-[19px] !w-5 !h-5">verified_user</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex flex-col justify-between min-w-0">
+              <span class="flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
+                <mat-icon class="!text-[16px] !w-4 !h-4 sm:!text-[19px] sm:!w-5 sm:!h-5">verified_user</mat-icon>
               </span>
-              <div class="mt-3">
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-tight">98.6%</p>
-                <p class="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">Provider Uptime</p>
-                <p class="mt-2 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">All Active</p>
+              <div class="mt-2.5 sm:mt-3 min-w-0">
+                <p class="font-mono text-base sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-tight truncate">98.6%</p>
+                <p class="mt-0.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-neutral-400 leading-tight">Provider Uptime</p>
+                <p class="mt-1.5 sm:mt-2 text-[10px] sm:text-[11px] font-bold text-emerald-600 dark:text-emerald-400">All Active</p>
               </div>
             </div>
 
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex flex-col justify-between">
-              <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 dark:bg-orange-500/15 text-[#ea580c] dark:text-orange-300">
-                <mat-icon class="!text-[19px] !w-5 !h-5">timer</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex flex-col justify-between min-w-0">
+              <span class="flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-orange-50 dark:bg-orange-500/15 text-[#ea580c] dark:text-orange-300 shrink-0">
+                <mat-icon class="!text-[16px] !w-4 !h-4 sm:!text-[19px] sm:!w-5 sm:!h-5">timer</mat-icon>
               </span>
-              <div class="mt-3">
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-tight">
+              <div class="mt-2.5 sm:mt-3 min-w-0">
+                <p class="font-mono text-base sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-tight truncate">
                   {{ liveResult().latencyMs }} ms
                 </p>
-                <p class="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">Avg. Response</p>
-                <p class="mt-2 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Live</p>
+                <p class="mt-0.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-neutral-400 leading-tight">Avg. Response</p>
+                <p class="mt-1.5 sm:mt-2 text-[10px] sm:text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Live</p>
               </div>
             </div>
           </div>
@@ -252,7 +252,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
           <!-- LEFT 8 COLS -->
           <div class="xl:col-span-8 space-y-4">
             <!-- Check Result Card -->
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-5 space-y-4">
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 sm:p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5">
                   <span
@@ -375,7 +375,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
 
                 <!-- Score / Confidence / Recommended Decision -->
                 <div class="md:col-span-8 space-y-3">
-                  <div class="grid grid-cols-3 gap-3 items-end">
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
                     <div>
                       <p class="text-[11px] font-medium text-slate-500 dark:text-neutral-400">Risk Score</p>
                       <p class="mt-1 font-mono tabular-nums">
@@ -402,7 +402,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
                       </p>
                     </div>
 
-                    <div>
+                    <div class="col-span-2 sm:col-span-1">
                       <p class="text-[11px] font-medium text-slate-500 dark:text-neutral-400 mb-1">Decision (Recommended)</p>
                       <select
                         [value]="liveResult().recommendedDecision"
@@ -443,11 +443,11 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
               </div>
 
               <!-- Action Decision Buttons + Neutral Verify Customer Button (for Review or Block) -->
-              <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-3 border-t border-slate-200/70 dark:border-white/10">
+              <div class="flex flex-wrap items-center gap-2 sm:gap-2.5 pt-3 border-t border-slate-200/70 dark:border-white/10">
                 <button
                   type="button"
                   (click)="applyLiveDecision('ALLOW')"
-                  class="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 font-semibold transition-all"
+                  class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 sm:px-4 py-2 font-semibold transition-all"
                   [class]="
                     liveResult().appliedDecision === 'ALLOW'
                       ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
@@ -461,7 +461,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
                 <button
                   type="button"
                   (click)="applyLiveDecision('REVIEW')"
-                  class="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 font-semibold transition-all"
+                  class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 sm:px-4 py-2 font-semibold transition-all"
                   [class]="
                     liveResult().appliedDecision === 'REVIEW'
                       ? 'border-amber-500 bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
@@ -475,7 +475,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
                 <button
                   type="button"
                   (click)="applyLiveDecision('BLOCK')"
-                  class="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 font-semibold transition-all"
+                  class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 sm:px-4 py-2 font-semibold transition-all"
                   [class]="
                     liveResult().appliedDecision === 'BLOCK'
                       ? 'border-red-500 bg-red-50 dark:bg-red-500/20 text-red-700 dark:text-red-300'
@@ -491,7 +491,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
                   <button
                     type="button"
                     (click)="openVerifyModalFromLive()"
-                    class="custom-curved-btn gradient-brand min-h-[36px] px-4 text-xs"
+                    class="custom-curved-btn gradient-brand w-full sm:w-auto min-h-[36px] px-4 text-xs"
                   >
                     <app-btn-bubbles />
                     <span class="btn-content">
@@ -712,16 +712,17 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
           </div>
 
           <!-- 5 Category Sub-Tabs -->
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] p-1.5">
-            @for (cat of signalCategories; track cat.id) {
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-2 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] p-1.5">
+            @for (cat of signalCategories; track cat.id; let last = $last) {
               <button
                 type="button"
                 (click)="activeSignalCat.set(cat.id)"
-                class="inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[11.5px] font-semibold transition-all whitespace-nowrap"
+                class="inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-3 py-2 text-[11px] sm:text-[11.5px] font-semibold transition-all whitespace-nowrap"
                 [class]="
-                  activeSignalCat() === cat.id
+                  (last ? 'col-span-2 sm:col-span-1 ' : '') +
+                  (activeSignalCat() === cat.id
                     ? 'bg-orange-50 dark:bg-orange-500/20 text-[#ea580c] dark:text-orange-300 ring-1 ring-orange-200 dark:ring-orange-500/35'
-                    : 'text-slate-600 dark:text-neutral-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.06] hover:text-slate-950 dark:hover:text-white'
+                    : 'text-slate-600 dark:text-neutral-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.06] hover:text-slate-950 dark:hover:text-white')
                 "
               >
                 <mat-icon class="!text-[16px] !w-4 !h-4">{{ cat.icon }}</mat-icon>
@@ -731,7 +732,7 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
           </div>
 
           <!-- 6 KPI Strip -->
-          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-3">
             @for (kpi of riskSignalKpis; track kpi.label) {
               <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 space-y-2">
                 <mat-icon class="!text-[20px] !w-5 !h-5" [class]="kpi.iconClass">{{ kpi.icon }}</mat-icon>
@@ -984,44 +985,44 @@ import { FraudShieldVerifyModal, VerifyCustomerTarget } from './fraud-shield/fra
           </div>
 
           <!-- 5 Queue KPI Cards -->
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex items-center gap-3">
-              <mat-icon class="!text-[22px] !w-5.5 !h-5.5 text-[#032679] dark:text-blue-300 shrink-0">inventory_2</mat-icon>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3">
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[20px] sm:!text-[22px] !w-5 !h-5 text-[#032679] dark:text-blue-300 shrink-0">inventory_2</mat-icon>
               <div>
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ inReviewCount() }}</p>
-                <p class="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">In Review</p>
+                <p class="font-mono text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ inReviewCount() }}</p>
+                <p class="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 dark:text-neutral-400">In Review</p>
               </div>
             </div>
 
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex items-center gap-3">
-              <mat-icon class="!text-[22px] !w-5.5 !h-5.5 text-amber-500 shrink-0">schedule</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[20px] sm:!text-[22px] !w-5 !h-5 text-amber-500 shrink-0">schedule</mat-icon>
               <div>
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">24</p>
-                <p class="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">Pending (Older)</p>
+                <p class="font-mono text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">24</p>
+                <p class="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 dark:text-neutral-400">Pending (Older)</p>
               </div>
             </div>
 
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex items-center gap-3">
-              <mat-icon class="!text-[22px] !w-5.5 !h-5.5 text-red-500 shrink-0">gpp_bad</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[20px] sm:!text-[22px] !w-5 !h-5 text-red-500 shrink-0">gpp_bad</mat-icon>
               <div>
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ highRiskQueueCount() }}</p>
-                <p class="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">High Risk</p>
+                <p class="font-mono text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ highRiskQueueCount() }}</p>
+                <p class="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 dark:text-neutral-400">High Risk</p>
               </div>
             </div>
 
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex items-center gap-3">
-              <mat-icon class="!text-[22px] !w-5.5 !h-5.5 text-amber-500 shrink-0">warning_amber</mat-icon>
+            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[20px] sm:!text-[22px] !w-5 !h-5 text-amber-500 shrink-0">warning_amber</mat-icon>
               <div>
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ mediumRiskQueueCount() }}</p>
-                <p class="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">Medium Risk</p>
+                <p class="font-mono text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ mediumRiskQueueCount() }}</p>
+                <p class="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 dark:text-neutral-400">Medium Risk</p>
               </div>
             </div>
 
-            <div class="rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-4 flex items-center gap-3">
-              <mat-icon class="!text-[22px] !w-5.5 !h-5.5 text-emerald-600 dark:text-emerald-400 shrink-0">check_circle_outline</mat-icon>
+            <div class="col-span-2 sm:col-span-1 rounded-2xl border border-slate-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3">
+              <mat-icon class="!text-[20px] sm:!text-[22px] !w-5 !h-5 text-emerald-600 dark:text-emerald-400 shrink-0">check_circle_outline</mat-icon>
               <div>
-                <p class="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ shield.resolvedTodayCount() }}</p>
-                <p class="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">Resolved (Today)</p>
+                <p class="font-mono text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white tabular-nums leading-none">{{ shield.resolvedTodayCount() }}</p>
+                <p class="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 dark:text-neutral-400">Resolved (Today)</p>
               </div>
             </div>
           </div>
@@ -1358,12 +1359,20 @@ export class AdminFraudCheckerApiPage {
   async runLookup(): Promise<void> {
     if (this.lookupForm.invalid || this.shield.checkingLive()) return;
     const { phone, courier } = this.lookupForm.getRawValue();
-    const res = await this.shield.runLiveCheck(phone, courier);
-    this.toast.show(
-      this.i18n.bi('Live fraud check completed', 'লাইভ ফ্রড চেক সম্পন্ন হয়েছে'),
-      `${res.maskedPhone} · Risk Score ${res.riskScore}/100 (${res.riskLevel})`,
-      res.riskLevel === 'HIGH' ? 'warning' : 'success',
-    );
+    try {
+      const res = await this.shield.runLiveCheck(phone, courier);
+      this.toast.show(
+        this.i18n.bi('Live fraud check completed', 'লাইভ ফ্রড চেক সম্পন্ন হয়েছে'),
+        `${res.maskedPhone} · Risk Score ${res.riskScore}/100 (${res.riskLevel})`,
+        res.riskLevel === 'HIGH' ? 'warning' : 'success',
+      );
+    } catch (err) {
+      this.toast.show(
+        this.i18n.bi('Fraud check failed', 'ফ্রড চেক ব্যর্থ হয়েছে'),
+        err instanceof Error ? err.message : 'Unable to complete fraud check.',
+        'danger',
+      );
+    }
   }
 
   resetLookup(): void {
