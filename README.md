@@ -18,7 +18,7 @@ Angular 21 (zoneless, SSR, PWA) + Firebase (Auth, Firestore) + Express `/api/v1`
 
 Full route tree: [`src/app/app.routes.ts`](src/app/app.routes.ts).
 
-## Run locally
+## Run locally (dev)
 
 ```bash
 npm install
